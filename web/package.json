@@ -1,0 +1,14 @@
+{
+  "name": "northstar-web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Northstar web interface scaffold (Next.js + TypeScript arrives in Phase 1).",
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "scripts": {
+    "dev": "node -e \"console.log('Next.js dev server is added in Phase 1.')\"",
+    "build": "node -e \"console.log('Phase 0 web scaffold build OK (Next.js arrives in Phase 1).')\"",
+    "lint": "node -e \"console.log('Phase 0 web lint placeholder OK.')\""
+  }
+}

@@ -1,0 +1,5 @@
+# Development and CI dependencies (locked to releases at least 2 weeks old as of 2026-12-31).
+# ruff 0.17.7 released 2026-12-10
+ruff==0.17.7
+# pytest 9.2.0 released 2026-10-27
+pytest==9.2.0
