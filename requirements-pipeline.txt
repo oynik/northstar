@@ -1,0 +1,10 @@
+# Offline data pipeline dependencies (Kaggle / local pipeline scripts ONLY).
+# Do NOT install these in requirements-api.txt (Render stays lightweight).
+# Exact-pinned to releases at least 2 weeks old as of 2026-12-31.
+
+# pandas 3.1.2 released 2026-11-30
+pandas==3.1.2
+# pyarrow 26.0.1 released 2026-11-03
+pyarrow==26.0.1
+# pyyaml 6.0.5 released 2026-12-15
+pyyaml==6.0.5
