@@ -1,0 +1,123 @@
+# Northstar domain configuration (placeholder rules & taxonomy — NO real channel names or IDs).
+# Updated as Kaggle data exploration completes in Phase 2–6.
+
+dataset:
+  name: YouNiverse
+  license: CC BY 4.0
+  zenodo_record: "4650046"
+  warmup_start: "2015-01-01"
+  splits:
+    train_start: "2016-01-01"
+    train_end_exclusive: "2018-10-01"
+    val_start: "2018-10-01"
+    val_end_exclusive: "2019-01-01"
+    cal_start: "2019-01-01"
+    cal_end_exclusive: "2019-04-01"
+    test_start: "2019-04-01"
+    test_end_exclusive: "2019-07-01"
+  forbidden_columns:
+    - subscribers_cc
+    - subscriber_rank_sb
+  keep_categories:
+    - Howto & Style
+    - People & Blogs
+    - Education
+    - Sports
+  max_channels: 10000
+
+formats:
+  tutorial:
+    - tutorial
+    - how to
+    - guide
+    - step by step
+    - routine
+    - grwm
+  review:
+    - review
+    - honest
+    - thoughts
+    - test
+    - wear test
+    - versus
+    - vs
+  unboxing:
+    - unboxing
+    - haul
+    - first impression
+    - opening
+    - package
+
+topics:
+  skincare:
+    - sunscreen
+    - spf
+    - skincare
+    - skin care
+    - moisturizer
+    - cleanser
+    - acne
+    - serum
+  beauty:
+    - makeup
+    - beauty
+    - cosmetics
+    - lipstick
+    - foundation
+    - hair
+  college_life:
+    - college
+    - dorm
+    - campus
+    - student
+    - study
+    - uni
+    - hostel
+    - exam
+  outdoor:
+    - travel
+    - hike
+    - hiking
+    - beach
+    - summer
+    - outdoor
+    - workout
+    - fitness
+
+brand_safety_keywords:
+  - skin lightening
+  - skin-lightening
+  - whitening cream
+  - bleach
+  - miracle cure
+  - political
+  - election
+
+pricing:
+  # All generated prices MUST be labelled SIMULATED in API outputs and UI.
+  label: SIMULATED
+  currency: INR
+  reference_budget_inr: 1000000
+  target_posts_min: 5
+  target_posts_max: 10
+  models:
+    - followers   # a * subs^0.8 (calibrated in Phase 5)
+    - views       # b * usual (calibrated in Phase 5)
+    - mixed       # average * seeded lognormal noise
+  followers_exponent: 0.8
+  mixed_lognormal_sigma: 0.2
+  seed: 42
+
+policy:
+  # Policy choices — explicitly disclosed as policy, not learned parameters.
+  default_max_share_per_creator: 0.40
+  default_max_posts_per_creator: 2
+  second_post_diminishing_return: 0.80
+  min_history_posts_exclude: 5
+  limited_history_max_posts: 9
+  anomaly_discount_multiplier: 0.80
+  anomaly_max_posts: 1
+  ask_question_min_loss_ratio: 0.05
+  conformal_target_coverage: 0.80
+  monte_carlo_initial_rho: 0.30
+  stability_resamples: 300

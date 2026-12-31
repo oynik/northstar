@@ -1,0 +1,40 @@
+# Dependencies, caches, and build artifacts
+node_modules/
+.venv/
+venv/
+.next/
+out/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Raw data and private mappings (never commit)
+data/
+*.jsonl.gz
+*.tsv.gz
+id_map*
+*.sqlite
+*.db
+
+# Secrets and local environment files
+.env*
+!.env.example
+*.pem
+*.key
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.tmp
