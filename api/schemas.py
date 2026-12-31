@@ -1,4 +1,4 @@
-"""Pydantic request and response schemas for the Phase 1 skeleton API."""
+"""Pydantic request and response schemas for the Northstar API (Phase 7)."""
 
 from __future__ import annotations
 
@@ -17,60 +17,21 @@ class HealthResponse(BaseModel):
 
 
 class PlanRequest(BaseModel):
-    sentence: str = Field(
-        ...,
+    sentence: str | None = Field(
+        default=None,
         min_length=1,
         max_length=500,
-        description="Plain-language campaign goal including budget, e.g. '₹10 lakh sunscreen'.",
+        description="Plain-language campaign goal including budget.",
+    )
+    brief: dict[str, Any] | None = Field(
+        default=None,
+        description="Existing campaign brief JSON for stateless re-planning.",
     )
 
 
-class PlanBrief(BaseModel):
-    sentence: str
-    budget_inr: int
-    budget_assumed: bool
-    matched_budget_text: str | None = None
-    rules: dict[str, float | int]
-    assumed: list[str]
-
-
-class PlanItemResponse(BaseModel):
-    creator_code: str
-    posts: int
-    unit_price_inr: int
-    spend_inr: int
-    recent_median_views: int
-    expected_views: int
-    followers: int
-    engagement_rate: float
-    price_label: ProvenanceBadge
-    views_label: ProvenanceBadge
-
-
-class SkippedCreatorResponse(BaseModel):
-    creator_code: str
-    unit_price_inr: int
-    recent_median_views: int
-    reason: str
-    price_label: ProvenanceBadge
-
-
-class PlanPayload(BaseModel):
-    total_spend_inr: int
-    remaining_budget_inr: int
-    total_expected_views: int
-    total_posts: int
-    items: list[PlanItemResponse]
-    skipped_creators: list[SkippedCreatorResponse]
-    method: str
-    model_version: str
-    is_test_fixture: bool
-    fixture_notice: str
-
-
-class PlanResponse(BaseModel):
-    brief: PlanBrief
-    plan: PlanPayload
+class ChatRequest(BaseModel):
+    brief: dict[str, Any]
+    message: str = Field(..., min_length=1, max_length=500)
 
 
 class ApproveRequest(BaseModel):
@@ -87,3 +48,8 @@ class ApproveResponse(BaseModel):
     storage_note: str
     brief: dict[str, Any]
     plan: dict[str, Any]
+
+
+class FastForwardRequest(BaseModel):
+    plan: dict[str, Any]
+    brief: dict[str, Any] | None = None

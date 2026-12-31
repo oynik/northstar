@@ -1,30 +1,39 @@
-"""FastAPI entrypoint for Phase 1 walking skeleton (stateless, no LLM, fixture data)."""
+"""Stateless FastAPI entrypoint (Phase 7): plan, chat, approve, fastforward, health."""
 
 from __future__ import annotations
 
 import os
+from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
+from api.llm import (
+    AddExclusionTool,
+    ApproveTool,
+    ExplainTool,
+    SetBudgetTool,
+    SetGoalTool,
+    WhyNotTool,
+    is_demo_offline,
+    parse_sentence_to_brief,
+    route_message,
+)
 from api.schemas import (
     ApproveRequest,
     ApproveResponse,
+    ChatRequest,
+    FastForwardRequest,
     HealthResponse,
-    PlanBrief,
-    PlanItemResponse,
-    PlanPayload,
     PlanRequest,
-    PlanResponse,
-    SkippedCreatorResponse,
 )
-from core.fixtures import TEXTBOOK_FIXTURE_VERSION
-from core.skeleton import SKELETON_MODEL_VERSION, build_skeleton_plan, compute_approval_record
-
-FIXTURE_NOTICE = (
-    "TEST FIXTURE DATA: Figures come from the 7-creator teaching example in Chapter 15 "
-    "of the textbook. Prices are SIMULATED. Trained models arrive in Phase 4."
+from core.service import (
+    compute_plan_diff,
+    execute_campaign_plan,
+    load_artifact_status,
+    run_fastforward,
 )
+from core.skeleton import compute_approval_record
 
 
 def _get_allowed_origins() -> list[str]:
@@ -32,15 +41,36 @@ def _get_allowed_origins() -> list[str]:
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
-def _is_demo_offline() -> bool:
-    return os.getenv("DEMO_OFFLINE", "1").strip().lower() in {"1", "true", "yes"}
+def _normalise_brief(brief: dict[str, Any]) -> dict[str, Any]:
+    out = dict(brief)
+    out.setdefault("product", "campaign product")
+    out.setdefault("audience", "general audience")
+    out.setdefault("budget_inr", 1_000_000)
+    out.setdefault("goal", "reach")
+    out.setdefault("topics", ["skincare", "college_life"])
+    out.setdefault("avoid", [])
+    out.setdefault("go_live", "2019-04-22")
+    out.setdefault("price_model", "mixed")
+    out.setdefault("price_overrides", {})
+    out.setdefault(
+        "rules",
+        {
+            "max_share_per_creator": 0.40,
+            "max_posts": 2,
+            "second_post_multiplier": 0.80,
+        },
+    )
+    out.setdefault("forced_in", [])
+    out.setdefault("forced_out", [])
+    out.setdefault("assumed", [])
+    return out
 
 
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Northstar API",
-        version="0.1.0",
-        description="Creator campaign budget co-pilot — Phase 1 walking skeleton.",
+        version="0.7.0",
+        description="Creator campaign budget co-pilot — stateless decision engine & guarded API.",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -52,69 +82,101 @@ def create_app() -> FastAPI:
 
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
+        status = load_artifact_status()
         return HealthResponse(
             status="ok",
-            artifact_version=TEXTBOOK_FIXTURE_VERSION,
-            demo_offline=_is_demo_offline(),
-            is_test_fixture=True,
+            artifact_version=status["artifact_version"],
+            demo_offline=is_demo_offline(),
+            is_test_fixture=status["is_test_fixture"],
         )
 
-    @app.post("/api/plan", response_model=PlanResponse)
-    def create_plan(payload: PlanRequest) -> PlanResponse:
-        skeleton = build_skeleton_plan(payload.sentence)
-        assumed = ["goal", "go_live", "topics"]
-        if skeleton.budget_assumed:
-            assumed.insert(0, "budget_inr")
+    @app.post("/api/plan")
+    def create_plan(payload: PlanRequest) -> dict[str, Any]:
+        if payload.brief is not None:
+            brief = _normalise_brief(payload.brief)
+        elif payload.sentence is not None and payload.sentence.strip():
+            brief = parse_sentence_to_brief(payload.sentence)
+        else:
+            raise HTTPException(
+                status_code=422, detail="Provide either a non-empty 'sentence' or a 'brief'."
+            )
+        return execute_campaign_plan(brief)
 
-        brief = PlanBrief(
-            sentence=payload.sentence.strip(),
-            budget_inr=skeleton.budget_inr,
-            budget_assumed=skeleton.budget_assumed,
-            matched_budget_text=skeleton.matched_budget_text,
-            rules={
-                "max_share_per_creator": skeleton.max_share_per_creator,
-                "max_posts": skeleton.max_posts_per_creator,
-                "second_post_multiplier": skeleton.second_post_multiplier,
-            },
-            assumed=assumed,
-        )
-        plan = PlanPayload(
-            total_spend_inr=skeleton.total_spend_inr,
-            remaining_budget_inr=skeleton.remaining_budget_inr,
-            total_expected_views=skeleton.total_expected_views,
-            total_posts=skeleton.total_posts,
-            items=[
-                PlanItemResponse(
-                    creator_code=line.creator_code,
-                    posts=line.posts,
-                    unit_price_inr=line.unit_price_inr,
-                    spend_inr=line.spend_inr,
-                    recent_median_views=line.recent_median_views,
-                    expected_views=line.expected_views,
-                    followers=line.followers,
-                    engagement_rate=line.engagement_rate,
-                    price_label=line.price_label,  # type: ignore[arg-type]
-                    views_label=line.views_label,  # type: ignore[arg-type]
+    @app.post("/api/chat")
+    def chat(payload: ChatRequest) -> dict[str, Any]:
+        old_brief = _normalise_brief(payload.brief)
+        before_result = execute_campaign_plan(old_brief)
+        new_brief = _normalise_brief(dict(old_brief))
+        new_brief["forced_in"] = list(old_brief.get("forced_in", []))
+        new_brief["forced_out"] = list(old_brief.get("forced_out", []))
+        new_brief["avoid"] = list(old_brief.get("avoid", []))
+        new_brief["assumed"] = list(old_brief.get("assumed", []))
+
+        tool_call, used_fallback = route_message(payload.message)
+        why_not_code: str | None = None
+        action_name = tool_call.tool
+
+        if isinstance(tool_call, SetBudgetTool):
+            new_brief["budget_inr"] = tool_call.budget_inr
+            new_brief["budget_assumed"] = False
+            new_brief["assumed"] = [a for a in new_brief["assumed"] if a != "budget_inr"]
+        elif isinstance(tool_call, SetGoalTool):
+            new_brief["goal"] = tool_call.goal
+            new_brief["assumed"] = [a for a in new_brief["assumed"] if a != "goal"]
+        elif isinstance(tool_call, WhyNotTool):
+            why_not_code = tool_call.creator_code
+        elif isinstance(tool_call, AddExclusionTool):
+            if tool_call.creator_code and tool_call.creator_code not in new_brief["forced_out"]:
+                new_brief["forced_out"].append(tool_call.creator_code)
+                new_brief["forced_in"] = [
+                    c for c in new_brief["forced_in"] if c != tool_call.creator_code
+                ]
+            if tool_call.term and tool_call.term not in new_brief["avoid"]:
+                new_brief["avoid"].append(tool_call.term)
+        elif isinstance(tool_call, ApproveTool):
+            approval = None
+            if before_result.get("plan") is not None:
+                model_version = str(before_result["plan"].get("model_version", "fixture-pulp-v0.7"))
+                approval = compute_approval_record(
+                    brief=new_brief,
+                    plan=before_result["plan"],
+                    model_version=model_version,
                 )
-                for line in skeleton.items
-            ],
-            skipped_creators=[SkippedCreatorResponse(**row) for row in skeleton.skipped_creators],
-            method="greedy_recent_median_fixture",
-            model_version=skeleton.model_version,
-            is_test_fixture=skeleton.is_test_fixture,
-            fixture_notice=FIXTURE_NOTICE,
-        )
-        return PlanResponse(brief=brief, plan=plan)
+            return {
+                "action": action_name,
+                "new_brief": new_brief,
+                **before_result,
+                "diff": {"changed": False, "creators": [], "spend_delta_inr": 0},
+                "approval": approval,
+                "used_fallback": used_fallback,
+            }
+        elif isinstance(tool_call, ExplainTool):
+            pass
+
+        after_result = execute_campaign_plan(new_brief, why_not_code=why_not_code)
+        diff = compute_plan_diff(before_result.get("plan"), after_result.get("plan"))
+        return {
+            "action": action_name,
+            "new_brief": new_brief,
+            **after_result,
+            "diff": diff,
+            "approval": None,
+            "used_fallback": used_fallback or after_result.get("used_fallback", False),
+        }
 
     @app.post("/api/approve", response_model=ApproveResponse)
     def approve_plan(payload: ApproveRequest) -> ApproveResponse:
-        model_version = str(payload.plan.get("model_version") or SKELETON_MODEL_VERSION)
+        model_version = str(payload.plan.get("model_version") or "fixture-pulp-v0.7")
         record = compute_approval_record(
             brief=payload.brief,
             plan=payload.plan,
             model_version=model_version,
         )
         return ApproveResponse(**record)
+
+    @app.post("/api/fastforward")
+    def fastforward(payload: FastForwardRequest) -> dict[str, Any]:
+        return run_fastforward(payload.plan)
 
     return app
 
