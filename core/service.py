@@ -13,8 +13,13 @@ Combines:
 from __future__ import annotations
 
 import json
+import os
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+import numpy as np
+import pandas as pd
 
 from agents.arbitrate import run_arbitrated_plan
 from agents.auditor import AuditTarget, audit_creators
@@ -29,7 +34,12 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_ARTIFACTS_DIR = ROOT_DIR / "artifacts"
 ASK_LOSS_THRESHOLD = 0.05  # Policy threshold from docs/IMPLEMENTATION_PLAN.md p. 16.
 MODEL_VERSION_FIXTURE = "fixture-pulp-v0.7"
+LIVE_POOL_SIZE = 30
 ORGANIC_DISCLAIMER = "These are organic uploads, not sponsored posts."
+REAL_DATA_NOTICE = (
+    "YouNiverse real creators (CC BY 4.0, data ends 2019). Forecasts from LightGBM "
+    "quantile models. All prices are SIMULATED."
+)
 FIXTURE_NOTICE = (
     "TEST FIXTURE DATA: Figures come from the 7-creator teaching example in Chapter 15 "
     "of the textbook. Prices are SIMULATED. Real YouNiverse results replace this once "
@@ -87,8 +97,24 @@ def _load_fixture_cards_and_quotes(
     return cards, prices, price_labels, followers
 
 
+@lru_cache(maxsize=1)
+def _cached_candidates_df(path_str: str) -> pd.DataFrame:
+    return pd.read_parquet(path_str)
+
+
+@lru_cache(maxsize=1)
+def _cached_actuals_df(path_str: str) -> pd.DataFrame:
+    return pd.read_parquet(path_str)
+
+
+def _use_fixture_forced() -> bool:
+    return os.getenv("USE_FIXTURE", "0").strip().lower() in {"1", "true", "yes"}
+
+
 def _artifact_status(artifacts_dir: Path = DEFAULT_ARTIFACTS_DIR) -> tuple[bool, str]:
     """Return `(has_real_artifacts, version_label)`."""
+    if _use_fixture_forced():
+        return False, TEXTBOOK_FIXTURE_VERSION
     candidates = artifacts_dir / "candidates.parquet"
     eval_report = artifacts_dir / "eval_report.json"
     if candidates.is_file() and eval_report.is_file():
@@ -99,6 +125,115 @@ def _artifact_status(artifacts_dir: Path = DEFAULT_ARTIFACTS_DIR) -> tuple[bool,
         except (OSError, json.JSONDecodeError):
             pass
     return False, TEXTBOOK_FIXTURE_VERSION
+
+
+def _load_real_pool(
+    brief: dict[str, Any],
+) -> tuple[
+    list[IntelCard],
+    dict[str, int],
+    dict[str, str],
+    dict[str, int],
+    list[AuditTarget],
+]:
+    """Load a deterministic pre-2019-04-01 candidate pool from artifacts/candidates.parquet."""
+    df = _cached_candidates_df(str(DEFAULT_ARTIFACTS_DIR / "candidates.parquet"))
+    valid = df.dropna(subset=["subs", "usual_views", "p50_views", "p25_views"]).copy()
+    valid = valid.loc[
+        (valid["subs"] > 0) & (valid["usual_views"] > 0) & (valid["n_hist"] >= 5)
+    ].copy()
+
+    requested_topics = [str(t) for t in (brief.get("topics") or [])]
+    topic_matched = (
+        valid.loc[valid["topic"].isin(requested_topics)].copy()
+        if requested_topics
+        else pd.DataFrame()
+    )
+    if len(topic_matched) < 12:
+        topic_matched = valid.loc[
+            valid["topic"].isin(["skincare", "beauty", "college_life", "outdoor"])
+        ].copy()
+    if len(topic_matched) == 0:
+        topic_matched = valid
+
+    pool = topic_matched.sort_values("subs", ascending=False).head(LIVE_POOL_SIZE).copy()
+    pool["like_rate"] = pool["like_rate"].fillna(0.03).clip(lower=0.0)
+
+    cards: list[IntelCard] = []
+    subs_map: dict[str, float] = {}
+    usual_map: dict[str, float] = {}
+    followers: dict[str, int] = {}
+    audit_targets: list[AuditTarget] = []
+
+    for _, row in pool.iterrows():
+        code = str(row["code"])
+        cards.append(
+            build_intel_card(
+                creator_code=code,
+                p10_views=float(row["p10_views"]),
+                p25_views=float(row["p25_views"]),
+                p50_views=float(row["p50_views"]),
+                p90_views=float(row["p90_views"]),
+                like_rate=float(row["like_rate"]),
+                n_hist=int(round(float(row["n_hist"]))),
+                top_factors_raw=str(row["top_factors_json"]),
+            )
+        )
+        s_val = float(row["subs"])
+        u_val = float(row["usual_views"])
+        g_val = float(row["growth_4w"]) if np.isfinite(row["growth_4w"]) else None
+        m_val = float(row["momentum"]) if np.isfinite(row["momentum"]) else None
+        subs_map[code] = s_val
+        usual_map[code] = u_val
+        followers[code] = int(round(s_val))
+        audit_targets.append(
+            AuditTarget(
+                code=code,
+                growth_4w=g_val,
+                views_per_sub=u_val / max(1.0, s_val),
+                like_rate=float(row["like_rate"]),
+                momentum=m_val,
+                n_hist=int(round(float(row["n_hist"]))),
+                text_blob=f"{row['format']} {row['topic']}",
+            )
+        )
+
+    price_model: PriceModel = str(brief.get("price_model", "mixed"))  # type: ignore[assignment]
+    if price_model not in ("followers", "views", "mixed"):
+        price_model = "mixed"
+    overrides = {str(k).upper(): int(v) for k, v in (brief.get("price_overrides") or {}).items()}
+    quotes = simulate_prices(
+        subs=subs_map,
+        usual_views=usual_map,
+        model=price_model,
+        budget_inr=int(brief["budget_inr"]),
+        seed=42,
+        manager_overrides=overrides,
+    )
+    prices = {code: q.price_inr for code, q in quotes.items()}
+    labels = {code: q.price_label for code, q in quotes.items()}
+    return cards, prices, labels, followers, audit_targets
+
+
+def load_active_pool(
+    brief: dict[str, Any],
+) -> tuple[
+    list[IntelCard],
+    dict[str, int],
+    dict[str, str],
+    dict[str, int],
+    list[AuditTarget],
+    bool,
+    str,
+]:
+    """Load real YouNiverse pool when available, else fallback to textbook fixture."""
+    has_real, version = _artifact_status()
+    if has_real:
+        cards, prices, labels, followers, targets = _load_real_pool(brief)
+        return cards, prices, labels, followers, targets, True, version
+    cards, prices, labels, followers = _load_fixture_cards_and_quotes(brief)
+    targets = _build_fixture_audit_targets(cards, followers)
+    return cards, prices, labels, followers, targets, False, MODEL_VERSION_FIXTURE
 
 
 def load_artifact_status() -> dict[str, Any]:
@@ -229,11 +364,10 @@ def execute_campaign_plan(
     forced_out = [str(c).upper() for c in (brief.get("forced_out") or [])]
     avoid_terms = [str(t) for t in (brief.get("avoid") or [])]
 
-    cards, prices, price_labels, followers = _load_fixture_cards_and_quotes(brief)
-    has_real, art_version = _artifact_status()
-    model_version = art_version if has_real else MODEL_VERSION_FIXTURE
+    cards, prices, price_labels, followers, targets, has_real, model_version = load_active_pool(
+        brief
+    )
 
-    targets = _build_fixture_audit_targets(cards, followers)
     flags_by_code = audit_creators(
         targets,
         brand_safety_keywords=DEFAULT_BRAND_SAFETY,
@@ -505,7 +639,7 @@ def execute_campaign_plan(
         "method": "pulp_cbc_milp",
         "model_version": model_version,
         "is_test_fixture": not has_real,
-        "fixture_notice": "" if has_real else FIXTURE_NOTICE,
+        "fixture_notice": REAL_DATA_NOTICE if has_real else FIXTURE_NOTICE,
         "why_not": why_not_payload,
     }
 

@@ -34,9 +34,9 @@ from api.schemas import (
 )
 from core.optimise import OptimiseCandidate
 from core.service import (
-    _load_fixture_cards_and_quotes,
     compute_plan_diff,
     execute_campaign_plan,
+    load_active_pool,
     load_artifact_status,
     run_fastforward,
 )
@@ -286,7 +286,7 @@ def create_app() -> FastAPI:
         if not plan:
             return {"stability": None, "flip_points": [], "tripwires": []}
 
-        cards, prices, _labels, followers = _load_fixture_cards_and_quotes(brief)
+        cards, prices, _labels, followers, _targets, _has_real, _ver = load_active_pool(brief)
         cands = [
             OptimiseCandidate(
                 code=c.creator_code,

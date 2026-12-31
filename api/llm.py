@@ -24,7 +24,7 @@ from core.skeleton import parse_budget_inr
 DEFAULT_GO_LIVE = "2019-04-22"
 DEFAULT_LLM_TIMEOUT_S = 8.0
 
-_CREATOR_CODE_RE = re.compile(r"\b(C-\d{2,3})\b", re.IGNORECASE)
+_CREATOR_CODE_RE = re.compile(r"\b(C-\d{2,4})\b", re.IGNORECASE)
 _AVOID_RE = re.compile(r"\b(?:avoid|exclude|ban|no)\s+([a-zA-Z][a-zA-Z0-9\s\-]{1,40})", re.I)
 
 TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -70,12 +70,12 @@ class SetGoalTool(BaseModel):
 
 class WhyNotTool(BaseModel):
     tool: Literal["why_not"] = "why_not"
-    creator_code: str = Field(..., pattern=r"^C-\d{2,3}$")
+    creator_code: str = Field(..., pattern=r"^C-\d{2,4}$")
 
 
 class AddExclusionTool(BaseModel):
     tool: Literal["add_exclusion"] = "add_exclusion"
-    creator_code: str | None = Field(default=None, pattern=r"^C-\d{2,3}$")
+    creator_code: str | None = Field(default=None, pattern=r"^C-\d{2,4}$")
     term: str | None = Field(default=None, min_length=2, max_length=60)
 
 

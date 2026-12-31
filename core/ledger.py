@@ -21,7 +21,7 @@ from typing import Any, Literal
 ProvenanceBadge = Literal["MODEL", "DATA", "MANAGER", "SIMULATED"]
 
 _PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
-_CREATOR_CODE_RE = re.compile(r"\bC-\d{2,3}\b")
+_CREATOR_CODE_RE = re.compile(r"\bC-\d{2,4}\b")
 _STRAY_DIGIT_RE = re.compile(r"\d")
 _NUMBER_WORD_RE = re.compile(
     r"\b("
