@@ -27,13 +27,21 @@ from api.schemas import (
     HealthResponse,
     PlanRequest,
 )
+from core.optimise import OptimiseCandidate
 from core.service import (
+    _load_fixture_cards_and_quotes,
     compute_plan_diff,
     execute_campaign_plan,
     load_artifact_status,
     run_fastforward,
 )
 from core.skeleton import compute_approval_record
+from core.standout import (
+    build_tripwires,
+    compute_flip_points,
+    compute_plan_stability,
+    load_leak_report,
+)
 
 
 def _get_allowed_origins() -> list[str]:
@@ -177,6 +185,65 @@ def create_app() -> FastAPI:
     @app.post("/api/fastforward")
     def fastforward(payload: FastForwardRequest) -> dict[str, Any]:
         return run_fastforward(payload.plan)
+
+    @app.post("/api/standout")
+    def standout(payload: dict[str, Any]) -> dict[str, Any]:
+        brief = _normalise_brief(payload.get("brief") or {})
+        n_worlds = max(15, min(300, int(payload.get("n_worlds", 300))))
+        plan_result = execute_campaign_plan(brief)
+        plan = plan_result.get("plan")
+        if not plan:
+            return {"stability": None, "flip_points": [], "tripwires": []}
+
+        cards, prices, _labels, followers = _load_fixture_cards_and_quotes(brief)
+        cands = [
+            OptimiseCandidate(
+                code=c.creator_code,
+                price_inr=prices[c.creator_code],
+                p50_views=c.p50_views,
+                p25_views=c.p25_views,
+                like_rate=c.like_rate,
+                p10_views=c.p10_views,
+                p90_views=c.p90_views,
+            )
+            for c in cards
+        ]
+        subs_map = {code: float(val) for code, val in followers.items()}
+        usual_map = {c.creator_code: float(c.p50_views) for c in cards}
+        rules = brief.get("rules") or {}
+        cap = float(rules.get("max_share_per_creator", 0.40))
+        second_mult = float(rules.get("second_post_multiplier", 0.80))
+        goal = str(brief.get("goal", "reach"))
+
+        stability = compute_plan_stability(
+            candidates=cands,
+            subs_by_code=subs_map,
+            usual_by_code=usual_map,
+            budget_inr=int(brief["budget_inr"]),
+            goal=goal,  # type: ignore[arg-type]
+            cap=cap,
+            n_worlds=n_worlds,
+            second_post_multiplier=second_mult,
+        )
+        flip_points = compute_flip_points(
+            candidates=cands,
+            budget_inr=int(brief["budget_inr"]),
+            goal=goal,  # type: ignore[arg-type]
+            cap=cap,
+            forced_in=brief.get("forced_in") or (),
+            forced_out=brief.get("forced_out") or (),
+            second_post_multiplier=second_mult,
+        )
+        tripwires = build_tripwires(plan.get("items") or [])
+        return {
+            "stability": stability,
+            "flip_points": flip_points,
+            "tripwires": tripwires,
+        }
+
+    @app.get("/api/leak-report")
+    def leak_report() -> dict[str, Any]:
+        return load_leak_report()
 
     return app
 
