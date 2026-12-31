@@ -188,7 +188,109 @@ def _normalise_code(raw: str) -> str:
     return raw.upper()
 
 
-def route_message_keyword(message: str) -> ToolCall:
+_BUDGET_REDUCE_VERBS = (
+    "reduce",
+    "cut",
+    "lower",
+    "decrease",
+    "drop",
+    "shrink",
+    "trim",
+    "slash",
+    "less",
+)
+_BUDGET_RAISE_VERBS = ("raise", "increase", "bump", "grow", "add", "double", "up ")
+_BUDGET_SET_VERBS = ("set", "change", "update", "make", "use", "try", "switch", "with")
+_PLAIN_INT_RE = re.compile(r"\b(\d{5,8})\b")
+_PCT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+_BY_AMOUNT_RE = re.compile(
+    r"\bby\s+((?:₹|rs\.?|inr)?\s*[\d,.]+\s*(?:crores?|cr|lakhs?|lacs?|l|k)?)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_amount_inr(text: str) -> int | None:
+    """Parse an INR amount including bare integers like `200000`."""
+    parsed = parse_budget_inr(text)
+    if not parsed.assumed:
+        return parsed.budget_inr
+    m = _PLAIN_INT_RE.search(text.replace(",", ""))
+    if m:
+        val = int(m.group(1))
+        if 1_000 <= val <= 100_000_000:
+            return val
+    return None
+
+
+def _try_parse_budget_command(text: str, current_budget_inr: int | None = None) -> ToolCall | None:
+    """Parse absolute, relative, or incomplete budget-change requests deterministically."""
+    low = text.lower()
+    has_budget_word = "budget" in low or "spend" in low
+    is_reduce = any(re.search(rf"\b{v.strip()}\b", low) for v in _BUDGET_REDUCE_VERBS)
+    is_raise = any(re.search(rf"\b{v.strip()}\b", low) for v in _BUDGET_RAISE_VERBS)
+    is_set = any(re.search(rf"\b{v}\b", low) for v in _BUDGET_SET_VERBS)
+    is_halve = bool(re.search(r"\b(?:halve|in half|half the|half of)\b", low))
+    is_double = bool(re.search(r"\bdouble\b", low))
+
+    # Skip pure informational questions like "Where does the money go?" or "What is the budget?"
+    if (
+        "where does the money go" in low
+        or "budget breakdown" in low
+        or "how is the budget" in low
+        or "what is the budget" in low
+        or "what's the budget" in low
+    ):
+        return None
+
+    has_change_intent = (
+        has_budget_word and (is_reduce or is_raise or is_set or is_halve or is_double)
+    ) or (is_halve and "budget" in low)
+
+    if is_halve and has_budget_word and current_budget_inr:
+        new_val = max(10_000, (current_budget_inr // 2 // 1_000) * 1_000)
+        return SetBudgetTool(budget_inr=new_val)
+    if is_double and has_budget_word and current_budget_inr:
+        new_val = min(100_000_000, current_budget_inr * 2)
+        return SetBudgetTool(budget_inr=new_val)
+
+    # Relative percentage: e.g. "reduce budget by 20%" or "raise budget by 15%"
+    if has_budget_word and current_budget_inr and (is_reduce or is_raise):
+        pct_match = _PCT_RE.search(low)
+        if pct_match:
+            pct = float(pct_match.group(1))
+            if 0 < pct < 100 or (is_raise and pct <= 500):
+                mult = (1.0 + pct / 100.0) if is_raise else (1.0 - pct / 100.0)
+                new_val = max(
+                    10_000,
+                    min(100_000_000, int(round((current_budget_inr * mult) / 1_000)) * 1_000),
+                )
+                return SetBudgetTool(budget_inr=new_val)
+
+    # Relative rupee delta: e.g. "reduce the budget by 1 lakh" or "cut budget by ₹50,000"
+    if has_budget_word and current_budget_inr and (is_reduce or is_raise):
+        by_match = _BY_AMOUNT_RE.search(text)
+        if by_match:
+            delta = _extract_amount_inr(by_match.group(1))
+            if delta:
+                new_val = (
+                    min(100_000_000, current_budget_inr + delta)
+                    if is_raise
+                    else max(10_000, current_budget_inr - delta)
+                )
+                return SetBudgetTool(budget_inr=new_val)
+
+    # Absolute amount: e.g. "Can you reduce the budget to 2 lakh?" or "reduce budget to 200000"
+    if has_change_intent:
+        amt = _extract_amount_inr(text)
+        if amt is not None:
+            return SetBudgetTool(budget_inr=max(10_000, min(100_000_000, amt)))
+        # User asked to change/reduce the budget without giving a figure — prompt clearly!
+        return ExplainTool(question="__ask_budget_amount__")
+
+    return None
+
+
+def route_message_keyword(message: str, current_budget_inr: int | None = None) -> ToolCall:
     """Deterministic offline tool router matching natural manager pushback & questions."""
     text = message.strip()
     lowered = text.lower()
@@ -227,11 +329,14 @@ def route_message_keyword(message: str) -> ToolCall:
         ):
             return ExplainTool(question=text[:300])
 
+    # Handle budget commands BEFORE generic question starters ("Can you reduce budget to 2 lakh?").
+    budget_cmd = _try_parse_budget_command(text, current_budget_inr=current_budget_inr)
+    if budget_cmd is not None:
+        return budget_cmd
+
     # Informational questions MUST be answered rather than mutating the campaign brief!
     is_question = "?" in text or lowered.startswith(_QUESTION_STARTERS) or "compare" in lowered
-    if is_question and not any(
-        k in lowered for k in ("set budget", "cut budget", "raise budget", "change budget")
-    ):
+    if is_question:
         return ExplainTool(question=text[:300])
 
     if any(k in lowered for k in ("play safer", "safer", "conservative", "lower risk", "p25")):
@@ -324,13 +429,13 @@ def _validate_tool_dict(data: dict[str, Any]) -> ToolCall | None:
     return None
 
 
-def route_message(message: str) -> tuple[ToolCall, bool]:
+def route_message(message: str, current_budget_inr: int | None = None) -> tuple[ToolCall, bool]:
     """Return `(validated_tool_call, used_fallback)` honoring `DEMO_OFFLINE=1`."""
     if is_demo_offline() or not os.getenv("LLM_API_KEY", "").strip():
-        return route_message_keyword(message), True
+        return route_message_keyword(message, current_budget_inr=current_budget_inr), True
 
     timeout_s = float(os.getenv("LLM_TIMEOUT_S", str(DEFAULT_LLM_TIMEOUT_S)))
     live_tool = _call_gemini_tool(message, timeout_s=timeout_s)
     if live_tool is not None:
         return live_tool, False
-    return route_message_keyword(message), True
+    return route_message_keyword(message, current_budget_inr=current_budget_inr), True

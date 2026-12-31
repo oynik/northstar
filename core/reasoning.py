@@ -345,6 +345,15 @@ def answer_custom_question(
 ) -> str:
     """Answer free-form manager questions directly from real data & ledger figures."""
     q = question.strip()
+    if q == "__ask_budget_amount__":
+        cur = int(brief.get("budget_inr", 0) or 0)
+        half = max(10_000, (cur // 2 // 1_000) * 1_000) if cur else 500_000
+        return (
+            f"Sure — your current budget is {format_inr(cur)}. "
+            "What amount would you like instead?\n"
+            f"• Try 'Cut budget to {format_inr(half)}'\n"
+            "• Or 'Reduce budget by ₹50,000' / 'Reduce budget by 20%'"
+        )
     low = q.lower()
     plan = plan_result.get("plan")
     if not plan:
@@ -521,19 +530,33 @@ def answer_custom_question(
             )
         return "\n".join(lines)
 
-    # 7. Cost / budget / ROI / views per rupee
-    if any(k in low for k in ("cost", "price", "fee", "roi", "value", "rupee", "worth", "budget")):
+    # 7. Cost / budget / ROI / where the money goes
+    if any(
+        k in low
+        for k in (
+            "where does the money go",
+            "money go",
+            "cost",
+            "price",
+            "fee",
+            "roi",
+            "value",
+            "rupee",
+            "worth",
+            "budget",
+        )
+    ):
+        total_spend = max(1, int(plan["total_spend_inr"]))
         lines = [
-            f"Budget breakdown ({format_inr(plan['total_spend_inr'])} of "
-            f"{format_inr(brief['budget_inr'])}, SIMULATED prices):"
+            f"Budget split ({format_inr(plan['total_spend_inr'])} of "
+            f"{format_inr(brief['budget_inr'])}, SIMULATED):"
         ]
         for item in items:
+            pct = (int(item["spend_inr"]) / total_spend) * 100.0
             lines.append(
-                f"• {item['creator_code']}: {format_inr(item['spend_inr'])} "
-                f"({item['posts']} post{'s' if item['posts'] > 1 else ''}) → "
-                f"~{item.get('views_per_1k_inr', 0):,.0f} expected views per ₹1,000."
+                f"• {item['creator_code']}: {format_inr(item['spend_inr'])} ({pct:.0f}%) — "
+                f"~{item.get('views_per_1k_inr', 0):,.0f} views/₹1,000"
             )
-        lines.append("Say 'Cut budget to ₹6 lakh' to re-solve with a smaller budget.")
         return "\n".join(lines)
 
     # 8. Accuracy / data / leaks / model / source questions

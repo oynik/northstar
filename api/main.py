@@ -239,15 +239,19 @@ def create_app() -> FastAPI:
         new_brief["avoid"] = list(old_brief.get("avoid", []))
         new_brief["assumed"] = list(old_brief.get("assumed", []))
 
-        tool_call, used_fallback = route_message(payload.message)
+        current_budget = int(old_brief.get("budget_inr", 0) or 0) or None
+        tool_call, used_fallback = route_message(payload.message, current_budget_inr=current_budget)
         why_not_code: str | None = None
         custom_question: str | None = None
+        budget_change_note: str | None = None
         action_name = tool_call.tool
 
         if isinstance(tool_call, SetBudgetTool):
+            old_budget_val = int(old_brief.get("budget_inr", 0) or 0)
             new_brief["budget_inr"] = tool_call.budget_inr
             new_brief["budget_assumed"] = False
             new_brief["assumed"] = [a for a in new_brief["assumed"] if a != "budget_inr"]
+            budget_change_note = f"{old_budget_val}:{tool_call.budget_inr}"
         elif isinstance(tool_call, SetGoalTool):
             new_brief["goal"] = tool_call.goal
             new_brief["assumed"] = [a for a in new_brief["assumed"] if a != "goal"]
@@ -288,6 +292,22 @@ def create_app() -> FastAPI:
             custom_question=custom_question,
         )
         diff = compute_plan_diff(before_result.get("plan"), after_result.get("plan"))
+        if budget_change_note and after_result.get("plan") is not None:
+            from core.ledger import format_inr, format_views_compact
+
+            old_b_str, new_b_str = budget_change_note.split(":")
+            after_plan = after_result["plan"]
+            after_rng = after_result.get("range") or {}
+            p50_fmt = format_views_compact(after_rng.get("p50", after_plan["total_expected_views"]))
+            after_result["chat_reply"] = (
+                f"• Budget updated: {format_inr(int(old_b_str))} → {format_inr(int(new_b_str))}\n"
+                f"• Re-solved lineup: {len(after_plan['items'])} creators · "
+                f"{after_plan['total_posts']} posts ({format_inr(after_plan['total_spend_inr'])} "
+                "SIMULATED)\n"
+                f"• Expected reach: {p50_fmt} "
+                f"(range {format_views_compact(after_rng.get('p10', 0))} to "
+                f"{format_views_compact(after_rng.get('p90', 0))})"
+            )
         return {
             "action": action_name,
             "new_brief": new_brief,

@@ -101,3 +101,77 @@ def test_real_pool_balanced_rich_reasoning_and_custom_qa(monkeypatch) -> None:
     assert f"Why not {second}" in wn["chat_reply"]
     # Indian rupee formatting (no Western ₹1,075,000 pattern)
     assert "₹1," not in wn["chat_reply"] or len(wn["chat_reply"].split("₹1,")[1].split(" ")[0]) != 7
+
+
+def test_budget_change_commands_actually_resolve_plan(monkeypatch) -> None:
+    monkeypatch.setenv("USE_FIXTURE", "0")
+    monkeypatch.setenv("DEMO_OFFLINE", "1")
+    client = TestClient(create_app())
+
+    base = client.post(
+        "/api/plan",
+        json={"sentence": "Product for students with ₹3 lakh budget"},
+    ).json()
+    assert base["brief"]["budget_inr"] == 300_000
+
+    # Polite question phrasing with absolute amount
+    r1 = client.post(
+        "/api/chat",
+        json={"brief": base["brief"], "message": "Can you reduce the budget to 2 lakh?"},
+    ).json()
+    assert r1["action"] == "set_budget"
+    assert r1["new_brief"]["budget_inr"] == 200_000
+    assert r1["plan"]["total_spend_inr"] <= 200_000
+    assert "₹2,00,000" in r1["chat_reply"]
+
+    # Relative rupee reduction
+    r2 = client.post(
+        "/api/chat",
+        json={"brief": base["brief"], "message": "reduce the budget by 1 lakh"},
+    ).json()
+    assert r2["action"] == "set_budget"
+    assert r2["new_brief"]["budget_inr"] == 200_000
+    assert r2["plan"]["total_spend_inr"] <= 200_000
+
+    # Halve phrasing
+    r3 = client.post(
+        "/api/chat",
+        json={"brief": base["brief"], "message": "cut the budget in half"},
+    ).json()
+    assert r3["action"] == "set_budget"
+    assert r3["new_brief"]["budget_inr"] == 150_000
+    assert r3["plan"]["total_spend_inr"] <= 150_000
+
+    # Bare integer phrasing
+    r4 = client.post(
+        "/api/chat",
+        json={"brief": base["brief"], "message": "reduce budget to 250000"},
+    ).json()
+    assert r4["action"] == "set_budget"
+    assert r4["new_brief"]["budget_inr"] == 250_000
+    assert r4["plan"]["total_spend_inr"] <= 250_000
+
+    # Percentage reduction
+    r5 = client.post(
+        "/api/chat",
+        json={"brief": base["brief"], "message": "lower budget by 20%"},
+    ).json()
+    assert r5["action"] == "set_budget"
+    assert r5["new_brief"]["budget_inr"] == 240_000
+
+    # Incomplete request asks clearly instead of dumping a breakdown
+    r6 = client.post(
+        "/api/chat",
+        json={"brief": base["brief"], "message": "reduce the budget"},
+    ).json()
+    assert r6["action"] == "explain"
+    assert "what amount would you like" in r6["chat_reply"].lower()
+
+    # "Where does the money go?" returns percentage split
+    r7 = client.post(
+        "/api/chat",
+        json={"brief": base["brief"], "message": "Where does the money go?"},
+    ).json()
+    assert r7["action"] == "explain"
+    assert "budget split" in r7["chat_reply"].lower()
+    assert "%" in r7["chat_reply"]

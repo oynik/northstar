@@ -869,9 +869,9 @@ def execute_campaign_plan(
                 (s["reason"] for s in skipped if s["creator_code"] == why_not_code), ""
             )
             chat_reply = (
-                f"Why not {why_not_code}{niche_hint}? {skip_reason} "
-                f"If we force {why_not_code} into this plan anyway, total expected reach drops by "
-                f"{loss_fmt} views versus the recommended plan."
+                f"Why not {why_not_code}{niche_hint}?\n"
+                f"• {skip_reason}\n"
+                f"• Forcing {why_not_code} in would cut expected reach by {loss_fmt} views."
             )
         else:
             reason_txt = (
@@ -884,10 +884,15 @@ def execute_campaign_plan(
                 "feasible": False,
                 "reason": reason_txt,
             }
+            prof_mom = (
+                f"\n• Recent views are at {prof.momentum:.2f}× usual"
+                if prof and prof.momentum is not None and prof.momentum < 0.80
+                else ""
+            )
             chat_reply = (
-                f"Why not {why_not_code}{niche_hint}? {reason_txt} "
-                f"That is why the optimiser skipped them and spread your budget across "
-                f"{len(items)} stronger-value creators instead."
+                f"Why not {why_not_code}?\n"
+                f"• {reason_txt}{prof_mom}\n"
+                f"• Budget is spread across {len(items)} stronger-value creators instead."
             )
 
     selected_codes = {i["creator_code"] for i in items}
