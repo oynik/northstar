@@ -7,10 +7,12 @@ import type {
   ChatResponse,
   FastForwardResponse,
   GoalMode,
+  LeakReportResponse,
   LedgerEntry,
   PlanDiff,
   PlanResponse,
   ProvenanceBadge,
+  StandoutResponse,
 } from "@/lib/types";
 
 const API_BASE =
@@ -60,6 +62,8 @@ export default function HomePage() {
   const [fastForward, setFastForward] = useState<FastForwardResponse | null>(
     null,
   );
+  const [standout, setStandout] = useState<StandoutResponse | null>(null);
+  const [leakReport, setLeakReport] = useState<LeakReportResponse | null>(null);
   const [receipt, setReceipt] = useState<LedgerEntry | null>(null);
   const [loading, setLoading] = useState(false);
   const [slowNotice, setSlowNotice] = useState(false);
@@ -212,6 +216,41 @@ export default function HomePage() {
       setFastForward((await res.json()) as FastForwardResponse);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Fast-forward failed.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleStandout() {
+    if (!data?.brief) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await withSlowNotice(() =>
+        fetch(`${API_BASE}/api/standout`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ brief: data.brief, n_worlds: 300 }),
+        }),
+      );
+      if (!res.ok) throw new Error(`Stress-test failed (${res.status})`);
+      setStandout((await res.json()) as StandoutResponse);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Stress-test failed.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLeakAudit() {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await withSlowNotice(() => fetch(`${API_BASE}/api/leak-report`));
+      if (!res.ok) throw new Error(`Leak report failed (${res.status})`);
+      setLeakReport((await res.json()) as LeakReportResponse);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load leak report.");
     } finally {
       setLoading(false);
     }
@@ -642,7 +681,23 @@ export default function HomePage() {
                     <div className="question-actions">
                       <button
                         type="button"
-                        className="btn btn-secondary"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => void handleStandout()}
+                        disabled={loading}
+                      >
+                        Stress-test (300 worlds)
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => void handleLeakAudit()}
+                        disabled={loading}
+                      >
+                        Leak audit
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
                         onClick={() => void handleFastForward()}
                         disabled={loading}
                       >
@@ -650,7 +705,7 @@ export default function HomePage() {
                       </button>
                       <button
                         type="button"
-                        className="btn btn-approve"
+                        className="btn btn-approve btn-sm"
                         onClick={() => void handleApprove()}
                         disabled={loading}
                       >
@@ -659,6 +714,76 @@ export default function HomePage() {
                     </div>
                   </div>
                 </div>
+
+                {standout && (
+                  <div className="card" style={{ marginTop: 14 }} aria-label="Stress test results">
+                    <h3 className="panel-title">
+                      How the plan holds up ({standout.stability?.n_worlds ?? 0} worlds)
+                    </h3>
+                    {standout.stability && (
+                      <div className="muted" style={{ marginBottom: 10 }}>
+                        {standout.stability.creators.slice(0, 5).map((row) => (
+                          <div key={row.creator_code}>
+                            <strong>{row.creator_code}:</strong> {row.summary}{" "}
+                            <Badge kind={standout.stability!.price_label} />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {standout.flip_points.length > 0 && (
+                      <div style={{ marginBottom: 10 }}>
+                        <strong style={{ fontSize: "0.86rem", color: "var(--navy)" }}>
+                          Flip points
+                        </strong>
+                        {standout.flip_points.map((fp) => (
+                          <div key={fp.creator_code} className="muted">
+                            {fp.summary}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {standout.tripwires.length > 0 && (
+                      <div>
+                        <strong style={{ fontSize: "0.86rem", color: "var(--navy)" }}>
+                          Tripwires
+                        </strong>
+                        {standout.tripwires.map((tw) => (
+                          <div key={tw.creator_code} className="muted">
+                            {tw.rule}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {leakReport && (
+                  <div className="card" style={{ marginTop: 14 }} aria-label="Leak audit panel">
+                    <div className="section-header" style={{ marginBottom: 6 }}>
+                      <h3 className="panel-title" style={{ margin: 0 }}>
+                        Leak audit panel
+                      </h3>
+                      <Badge
+                        kind={
+                          leakReport.all_automated_checks_passed === true ? "DATA" : "SIMULATED"
+                        }
+                      />
+                    </div>
+                    {leakReport.note && (
+                      <p className="muted" style={{ margin: "0 0 8px" }}>
+                        {leakReport.note}
+                      </p>
+                    )}
+                    <div className="muted">
+                      <strong>Known unfixable leaks:</strong>
+                      <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                        {leakReport.known_unfixable_leaks.map((leak) => (
+                          <li key={leak.id}>{leak.summary}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                )}
 
                 {fastForward && (
                   <div className="alert alert-info" role="region" aria-label="Fast-forward results">
