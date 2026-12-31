@@ -203,3 +203,34 @@ def test_budget_change_commands_actually_resolve_plan(monkeypatch) -> None:
     ).json()
     assert r8["action"] == "explain"
     assert "rising" in r8["chat_reply"].lower()
+
+
+def test_greetings_do_not_generate_fake_plans(monkeypatch) -> None:
+    monkeypatch.setenv("USE_FIXTURE", "0")
+    monkeypatch.setenv("DEMO_OFFLINE", "1")
+    client = TestClient(create_app())
+
+    for greeting in ("hi", "Hello!", "what can you do?", "thanks"):
+        resp = client.post("/api/plan", json={"sentence": greeting})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["intent"] == "chat"
+        assert body["plan"] is None
+        assert body["brief"] is None
+        assert body["chat_reply"]
+
+    # Real brief still returns intent="plan" and builds a real plan
+    real = client.post(
+        "/api/plan",
+        json={"sentence": "Launch sunscreen for college students with ₹10 lakh"},
+    ).json()
+    assert real["intent"] == "plan"
+    assert real["plan"] is not None
+
+    # Greeting inside /api/chat stays friendly without dumping a creator list
+    chat_hi = client.post(
+        "/api/chat",
+        json={"brief": real["brief"], "message": "hi"},
+    ).json()
+    assert chat_hi["action"] == "explain"
+    assert "live above" in chat_hi["chat_reply"].lower()

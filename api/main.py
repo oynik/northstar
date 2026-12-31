@@ -7,6 +7,7 @@ import logging
 import os
 import time
 from collections import defaultdict, deque
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
@@ -20,6 +21,7 @@ from api.llm import (
     SetBudgetTool,
     SetGoalTool,
     WhyNotTool,
+    classify_initial_intent,
     is_demo_offline,
     parse_sentence_to_brief,
     route_message,
@@ -47,6 +49,24 @@ from core.standout import (
     compute_plan_stability,
     load_leak_report,
 )
+
+
+def _load_dotenv_if_present() -> None:
+    """Load local gitignored `.env` via stdlib (skipped during pytest for determinism)."""
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_dotenv_if_present()
 
 logger = logging.getLogger("northstar.api")
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -222,12 +242,28 @@ def create_app() -> FastAPI:
         if payload.brief is not None:
             brief = _normalise_brief(payload.brief)
         elif payload.sentence is not None and payload.sentence.strip():
+            intent, chat_reply, used_fb = classify_initial_intent(payload.sentence)
+            if intent == "chat":
+                return {
+                    "intent": "chat",
+                    "brief": None,
+                    "plan": None,
+                    "range": None,
+                    "flags": [],
+                    "ledger": {},
+                    "question": None,
+                    "price_of_caution": None,
+                    "explanation": chat_reply,
+                    "chat_reply": chat_reply,
+                    "firewall_ok": True,
+                    "used_fallback": used_fb,
+                }
             brief = parse_sentence_to_brief(payload.sentence)
         else:
             raise HTTPException(
                 status_code=422, detail="Provide either a non-empty 'sentence' or a 'brief'."
             )
-        return execute_campaign_plan(brief)
+        return {"intent": "plan", **execute_campaign_plan(brief)}
 
     @app.post("/api/chat")
     def chat(payload: ChatRequest) -> dict[str, Any]:

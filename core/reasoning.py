@@ -369,6 +369,15 @@ def answer_custom_question(
 ) -> str:
     """Answer free-form manager questions directly from real data & ledger figures."""
     q = question.strip()
+    if q == "__greeting__":
+        cur = int(brief.get("budget_inr", 0) or 0)
+        return (
+            f"Hey! Your current {format_inr(cur)} plan is live above. "
+            "Ask about any creator, niche, or rising standouts — or say "
+            "'reduce budget to ₹2 lakh' to compare a new version."
+        )
+    if q == "__thanks__":
+        return "You're welcome! Let me know if you want to compare another budget or goal."
     if q == "__ask_budget_amount__":
         cur = int(brief.get("budget_inr", 0) or 0)
         half = max(10_000, (cur // 2 // 1_000) * 1_000) if cur else 500_000

@@ -179,7 +179,8 @@ export interface PlanDiff {
 }
 
 export interface PlanResponse {
-  brief: CampaignBrief;
+  intent?: "chat" | "plan";
+  brief: CampaignBrief | null;
   understood_summary?: string;
   infeasible: InfeasibleInfo | null;
   plan: PlanPayload | null;
@@ -199,6 +200,16 @@ export interface PlanResponse {
   chat_reply?: string;
   firewall_ok: boolean;
   used_fallback: boolean;
+}
+
+export interface ScenarioSnapshot {
+  id: string;
+  label: string;
+  sublabel: string;
+  budget_inr: number;
+  p50_views: number;
+  creator_count: number;
+  data: PlanResponse;
 }
 
 export interface ChatResponse extends PlanResponse {

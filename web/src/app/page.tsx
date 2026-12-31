@@ -13,6 +13,7 @@ import type {
   PlanItem,
   PlanResponse,
   ProvenanceBadge,
+  ScenarioSnapshot,
   StandoutResponse,
 } from "@/lib/types";
 
@@ -20,25 +21,25 @@ const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
 
 const STARTER_PROMPTS = [
-  "Product for students with ₹3 lakh budget",
   "We are launching a sunscreen for college students and have ₹10 lakh",
+  "Product for students with ₹3 lakh budget",
   "Plan a ₹6 lakh skincare launch — play safer",
 ];
 
-const QUICK_QUESTIONS = [
+const QUICK_CHIPS = [
+  "Reduce budget to ₹2 lakh",
+  "Are there any rising creators?",
   "Why not the biggest creator?",
-  "Are these creators safe?",
   "Where does the money go?",
-  "What is their niche?",
 ];
 
 const AVATAR_COLORS = [
-  "#7c3aed",
-  "#4f46e5",
-  "#9333ea",
-  "#2563eb",
-  "#c026d3",
-  "#6d28d9",
+  "linear-gradient(135deg, #06b6d4, #3b82f6)",
+  "linear-gradient(135deg, #6366f1, #8b5cf6)",
+  "linear-gradient(135deg, #0ea5e9, #6366f1)",
+  "linear-gradient(135deg, #8b5cf6, #ec4899)",
+  "linear-gradient(135deg, #10b981, #06b6d4)",
+  "linear-gradient(135deg, #4f46e5, #06b6d4)",
 ];
 
 function formatInr(value: number): string {
@@ -49,6 +50,13 @@ function formatInr(value: number): string {
   }).format(value);
 }
 
+function formatBudgetShort(value: number): string {
+  if (value >= 10_000_000) return `₹${(value / 10_000_000).toFixed(value % 10_000_000 === 0 ? 0 : 1)}Cr`;
+  if (value >= 100_000) return `₹${(value / 100_000).toFixed(value % 100_000 === 0 ? 0 : 1)}L`;
+  if (value >= 1_000) return `₹${Math.round(value / 1_000)}K`;
+  return formatInr(value);
+}
+
 function formatCompact(value: number): string {
   return new Intl.NumberFormat("en-IN", {
     notation: "compact",
@@ -56,15 +64,9 @@ function formatCompact(value: number): string {
   }).format(value);
 }
 
-function avatarColor(code: string): string {
+function avatarBg(code: string): string {
   const num = parseInt(code.replace(/\D/g, ""), 10) || 0;
   return AVATAR_COLORS[num % AVATAR_COLORS.length];
-}
-
-function shortFormatPlural(fmt?: string): string {
-  if (!fmt || fmt === "Mixed format") return "";
-  if (fmt.endsWith("s")) return fmt;
-  return `${fmt}s`;
 }
 
 function niceScaleMax(maxVal: number): number {
@@ -77,53 +79,28 @@ function niceScaleMax(maxVal: number): number {
 }
 
 function buildCardBullets(item: PlanItem): string[] {
-  const bullets: string[] = [];
-  const hasFormatLift = (item.top_factors || []).some(
-    (f) => f.feature === "creator_format_lift" && f.direction === "up",
-  );
-  if (hasFormatLift && item.format && item.format !== "Mixed format") {
-    bullets.push(`${shortFormatPlural(item.format)} beat this creator's usual`);
-  } else if (item.momentum !== null && item.momentum !== undefined) {
-    if (item.momentum >= 1.15) bullets.push("Views surging right now");
-    else if (item.momentum <= 0.85) bullets.push("Recent views have softened");
-    else bullets.push("Views holding steady");
-  }
-
-  if (
-    item.growth_4w !== null &&
-    item.growth_4w !== undefined &&
-    Math.abs(item.growth_4w * 100) >= 0.5
-  ) {
+  const out: string[] = [];
+  if (item.growth_4w !== null && item.growth_4w !== undefined && Math.abs(item.growth_4w * 100) >= 0.5) {
     const pct = item.growth_4w * 100;
-    bullets.push(`Audience ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% in 4 weeks`);
+    out.push(`Audience ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% in 4 weeks`);
   }
-
-  const paceParts: string[] = [];
+  out.push(`~${Math.round(item.views_per_1k_inr ?? 0).toLocaleString("en-IN")} views per ₹1,000`);
+  const parts: string[] = [];
   if (item.posts_30d !== null && item.posts_30d !== undefined) {
-    paceParts.push(`${item.posts_30d} upload${item.posts_30d === 1 ? "" : "s"} in 30 days`);
+    parts.push(`${item.posts_30d} uploads/30d`);
   }
   if (item.engagement_rate !== undefined) {
-    paceParts.push(`${(item.engagement_rate * 100).toFixed(1)}% like rate`);
+    parts.push(`${(item.engagement_rate * 100).toFixed(1)}% likes`);
   }
-  if (paceParts.length > 0) {
-    bullets.push(paceParts.join(" · "));
-  }
-
-  return bullets.slice(0, 3);
+  if (parts.length) out.push(parts.join(" · "));
+  return out.slice(0, 3);
 }
 
-function skippedHeadline(reason: string): string {
-  const low = reason.toLowerCase();
-  if (low.includes("exceeds your entire budget") || low.includes("exceeds total budget")) {
-    return "Costs more than your whole budget";
-  }
-  if (low.includes("40%") || low.includes("cap")) {
-    return "Exceeds single-creator spend cap";
-  }
-  if (low.includes("views/₹1k") || low.includes("marginal")) {
-    return "Fewer views for the money";
-  }
-  return "Lower fit for this brief";
+function makeScenarioLabel(res: PlanResponse, isInitial: boolean): string {
+  const b = res.brief?.budget_inr ?? 0;
+  const g = res.brief?.goal;
+  const goalHint = g === "safer" ? " · Safer" : g === "engagement" ? " · Likes" : "";
+  return isInitial ? `Budget ${formatBudgetShort(b)}${goalHint}` : `Updated ${formatBudgetShort(b)}${goalHint}`;
 }
 
 function Badge({ kind, onClick }: { kind: ProvenanceBadge; onClick?: () => void }) {
@@ -149,11 +126,13 @@ function storageKeyFor(modelVersion: string): string {
 export default function HomePage() {
   const [goalInput, setGoalInput] = useState("");
   const [chatInput, setChatInput] = useState("");
-  const [data, setData] = useState<PlanResponse | null>(null);
+  const [welcomeReply, setWelcomeReply] = useState<string | null>(null);
+  const [scenarios, setScenarios] = useState<ScenarioSnapshot[]>([]);
+  const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [showAllCards, setShowAllCards] = useState(false);
   const [expandedReceipts, setExpandedReceipts] = useState<Record<string, boolean>>({});
-  const [mobileOpenCode, setMobileOpenCode] = useState<string | null>(null);
-  const [mobileTab, setMobileTab] = useState<"plan" | "creators" | "ask">("plan");
   const [approval, setApproval] = useState<ApprovalRecord | null>(null);
   const [fastForward, setFastForward] = useState<FastForwardResponse | null>(null);
   const [standout, setStandout] = useState<StandoutResponse | null>(null);
@@ -165,14 +144,31 @@ export default function HomePage() {
   const [loading, setLoading] = useState(false);
   const [modalLoading, setModalLoading] = useState(false);
   const [slowNotice, setSlowNotice] = useState(false);
+  const [llmActive, setLlmActive] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+
+  const activeScenario = useMemo(
+    () => scenarios.find((s) => s.id === activeScenarioId) ?? scenarios[scenarios.length - 1] ?? null,
+    [scenarios, activeScenarioId],
+  );
+  const data = activeScenario?.data ?? null;
+
+  useEffect(() => {
+    fetch(`${API_BASE}/health`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((h) => {
+        if (h && typeof h.demo_offline === "boolean") setLlmActive(!h.demo_offline);
+      })
+      .catch(() => null);
+  }, []);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setActiveModal(null);
         setReceipt(null);
+        setDrawerOpen(false);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -180,10 +176,41 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    if (messages.length > 0) {
+    if (drawerOpen && messages.length > 0) {
       threadEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
-  }, [messages]);
+  }, [messages, drawerOpen]);
+
+  function pushScenario(res: PlanResponse, isInitial: boolean) {
+    if (!res.plan || !res.brief) return;
+    const id = `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const snap: ScenarioSnapshot = {
+      id,
+      label: makeScenarioLabel(res, isInitial),
+      sublabel: `${formatCompact(res.range?.p50 ?? res.plan.total_expected_views)} views · ${res.plan.items.length} creators`,
+      budget_inr: res.brief.budget_inr,
+      p50_views: res.range?.p50 ?? res.plan.total_expected_views,
+      creator_count: res.plan.items.length,
+      data: res,
+    };
+    const duplicate = !isInitial
+      ? scenarios.find(
+          (s) =>
+            s.budget_inr === snap.budget_inr &&
+            s.data.brief?.goal === res.brief?.goal &&
+            s.creator_count === snap.creator_count &&
+            s.p50_views === snap.p50_views,
+        )
+      : undefined;
+    if (duplicate) {
+      setActiveScenarioId(duplicate.id);
+      setShowAllCards(false);
+      return;
+    }
+    setScenarios((prev) => (isInitial ? [snap] : [...prev.slice(-4), snap]));
+    setActiveScenarioId(id);
+    setShowAllCards(false);
+  }
 
   function openLedgerKey(key: string) {
     if (!data?.ledger) return;
@@ -208,17 +235,12 @@ export default function HomePage() {
   async function submitBrief(sentence: string) {
     const trimmed = sentence.trim();
     if (!trimmed) {
-      setError("Describe your product, audience, and budget in a sentence.");
+      setError("Say hello or describe your product, audience, and budget in one sentence.");
       return;
     }
     setLoading(true);
     setError(null);
-    setApproval(null);
-    setMessages([]);
-    setExpandedReceipts({});
-    setFastForward(null);
-    setStandout(null);
-    setMobileTab("plan");
+    setWelcomeReply(null);
     try {
       const res = await withSlowNotice(() =>
         fetch(`${API_BASE}/api/plan`, {
@@ -232,25 +254,21 @@ export default function HomePage() {
         throw new Error(body?.detail || `API returned ${res.status}`);
       }
       const next = (await res.json()) as PlanResponse;
-      setData(next);
-      setGoalInput(trimmed);
-      setMobileOpenCode(next.plan?.items?.[0]?.creator_code ?? null);
-      if (next.plan?.model_version) {
-        try {
-          const raw = window.localStorage.getItem(storageKeyFor(next.plan.model_version));
-          if (raw) {
-            const list = JSON.parse(raw) as ApprovalRecord[];
-            const match = list.find(
-              (r) =>
-                r.brief?.budget_inr === next.brief.budget_inr &&
-                r.brief?.sentence === next.brief.sentence,
-            );
-            if (match) setApproval(match);
-          }
-        } catch {
-          // Ignore storage issues.
-        }
+      if (next.intent === "chat" || !next.plan || !next.brief) {
+        setWelcomeReply(
+          next.chat_reply ||
+            "Hi! Tell me your product, audience, and budget in one sentence to build a creator plan.",
+        );
+        return;
       }
+      setApproval(null);
+      setMessages([]);
+      setDrawerOpen(false);
+      setExpandedReceipts({});
+      setFastForward(null);
+      setStandout(null);
+      pushScenario(next, true);
+      setGoalInput(trimmed);
     } catch (err) {
       const raw = err instanceof Error ? err.message : "Could not reach the Northstar API";
       setError(
@@ -264,14 +282,9 @@ export default function HomePage() {
   async function sendMessage(text: string) {
     const trimmed = text.trim();
     if (!data?.brief || !trimmed) return;
-    const userMsg: ConversationMessage = {
-      id: `u-${Date.now()}`,
-      role: "user",
-      text: trimmed,
-    };
-    setMessages((prev) => [...prev, userMsg]);
+    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", text: trimmed }]);
     setChatInput("");
-    setMobileTab("ask");
+    setDrawerOpen(true);
     setLoading(true);
     setError(null);
     try {
@@ -287,12 +300,13 @@ export default function HomePage() {
         throw new Error(body?.detail || `Request failed (${res.status})`);
       }
       const next = (await res.json()) as ChatResponse;
-      setData({ ...next, brief: next.new_brief });
-      if (next.plan?.items?.length) {
-        setMobileOpenCode(next.plan.items[0].creator_code);
-      }
       if (next.approval) saveApproval(next.approval);
       const replyText = next.chat_reply || next.explanation;
+
+      if (next.diff?.changed || next.action === "set_budget" || next.action === "set_goal") {
+        pushScenario({ ...next, brief: next.new_brief }, false);
+      }
+
       setMessages((prev) => [
         ...prev,
         {
@@ -329,18 +343,7 @@ export default function HomePage() {
       );
       if (!res.ok) throw new Error(`API returned ${res.status}`);
       const next = (await res.json()) as PlanResponse;
-      setData(next);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: "assistant",
-          text:
-            goal === "engagement"
-              ? "Switched plan to prioritise audience response (expected likes)."
-              : "Switched plan to prioritise maximum expected reach (views).",
-        },
-      ]);
+      pushScenario(next, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update goal.");
     } finally {
@@ -361,7 +364,7 @@ export default function HomePage() {
   }
 
   async function handleApprove() {
-    if (!data?.plan) return;
+    if (!data?.plan || !data.brief) return;
     setLoading(true);
     setError(null);
     try {
@@ -444,27 +447,34 @@ export default function HomePage() {
   }
 
   function resetToWelcome() {
-    setData(null);
+    setScenarios([]);
+    setActiveScenarioId(null);
     setMessages([]);
+    setDrawerOpen(false);
     setApproval(null);
+    setWelcomeReply(null);
     setError(null);
     setGoalInput("");
-    setMobileTab("plan");
   }
 
-  const items = data?.plan?.items ?? [];
+  // Sort by highest expected contribution so the top 4 showcase cards are always the biggest impact.
+  const allItems = useMemo(() => {
+    const raw = data?.plan?.items ?? [];
+    return [...raw].sort((a, b) => b.expected_views - a.expected_views);
+  }, [data?.plan?.items]);
+
+  const visibleItems = showAllCards ? allItems : allItems.slice(0, 4);
+  const hiddenCount = Math.max(0, allItems.length - 4);
+  const risingCount = allItems.filter((i) => i.is_rising_standout).length;
   const alternatives = data?.plan?.closest_alternatives ?? [];
-  const altCodes = new Set(alternatives.map((a) => a.creator_code));
-  const extraSkipped = (data?.plan?.skipped_creators ?? []).filter(
-    (s) => !altCodes.has(s.creator_code),
-  );
+
   const sharedScaleMax = useMemo(() => {
-    const highs = items.map((i) => {
+    const highs = allItems.map((i) => {
       const mult = i.posts >= 2 ? 1.8 : 1.0;
       return Math.max(i.p90_views * mult, i.usual_views ?? i.recent_median_views);
     });
     return niceScaleMax(Math.max(100_000, ...highs));
-  }, [items]);
+  }, [allItems]);
 
   const heroRange = data?.range;
   const heroDotPct =
@@ -475,32 +485,19 @@ export default function HomePage() {
         )
       : 50;
 
-  const totalSpend = Math.max(1, data?.plan?.total_spend_inr ?? 1);
-  const budgetInr = data?.brief?.budget_inr ?? 0;
-  const budgetUsedNote =
-    data?.plan && data.plan.remaining_budget_inr < 10_000
-      ? "Full budget used"
-      : data?.plan
-        ? `${formatInr(data.plan.remaining_budget_inr)} left`
-        : "";
-
-  const briefTopicLabel = useMemo(() => {
-    const topics = data?.brief?.topics ?? [];
-    if (!topics.length) return "All niches";
-    return topics
-      .slice(0, 2)
-      .map((t) => t.replace("_", " ").replace(/^\w/, (c) => c.toUpperCase()))
-      .join(" · ");
-  }, [data?.brief?.topics]);
-
-  const productLabel = useMemo(() => {
-    if (!data?.brief) return "";
-    const p = data.brief.product.replace(/^\w/, (c) => c.toUpperCase());
-    if (data.brief.audience && data.brief.audience !== "general audience") {
-      return `${p} for ${data.brief.audience}`;
-    }
-    return p;
-  }, [data?.brief]);
+  const productLabel = data?.brief
+    ? data.brief.product.replace(/^\w/, (c) => c.toUpperCase())
+    : "";
+  const audienceLabel =
+    data?.brief && data.brief.audience && data.brief.audience !== "general audience"
+      ? `For ${data.brief.audience}`
+      : "General audience";
+  const goalLabel =
+    data?.brief?.goal === "safer"
+      ? "Safer reach (P25)"
+      : data?.brief?.goal === "engagement"
+        ? "Engagement (likes)"
+        : "Max reach (views)";
 
   return (
     <div className="app-shell">
@@ -513,23 +510,22 @@ export default function HomePage() {
             <span>NORTHSTAR</span>
           </button>
 
-          {data && (
-            <div className="brief-pills">
-              <span className="brief-pill">{productLabel}</span>
-              <span className="brief-pill">{formatInr(budgetInr)} budget</span>
-              <span className="brief-pill">{briefTopicLabel}</span>
-              <button type="button" className="new-brief-link" onClick={resetToWelcome}>
+          <div className="topbar-right">
+            {llmActive !== null && (
+              <span className="mode-pill">
+                <span className="mode-dot" aria-hidden="true" />
+                {llmActive ? "Gemini router live" : "Offline mode"}
+              </span>
+            )}
+            {data && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={resetToWelcome}>
                 + New brief
               </button>
-            </div>
-          )}
-
-          <div className="topbar-right">
-            <span className="mobile-sim-pill">Prices simulated</span>
+            )}
             {data?.plan && (
               <button
                 type="button"
-                className="btn btn-approve desktop-approve-btn"
+                className="btn btn-approve btn-sm"
                 onClick={() => void handleApprove()}
                 disabled={loading}
               >
@@ -550,39 +546,45 @@ export default function HomePage() {
 
           {slowNotice && (
             <div className="alert alert-info" role="status">
-              Computing your plan from real creator history…
+              Thinking through real creator history…
             </div>
           )}
 
-          {/* EMPTY WELCOME STATE */}
+          {/* EMPTY WELCOME SCREEN (handles greetings like "hi" gracefully!) */}
           {!data ? (
-            <section className="welcome-wrap" aria-label="Start a campaign plan">
-              <div className="welcome-eyebrow">✦ AI-native creator planning co-pilot</div>
-              <h1 className="welcome-title">Turn one sentence into a creator plan you can defend.</h1>
+            <section className="welcome-wrap" aria-label="Start a campaign">
+              <div className="welcome-badge">✦ Brand-first creator campaign co-pilot</div>
+              <h1 className="welcome-title">One sentence in. Your best creator plan out.</h1>
               <p className="welcome-sub">
-                Tell us your product, audience, and budget. Northstar checks real creator history,
-                explains every pick, and answers any follow-up question.
+                Tell Northstar what you&apos;re launching, who it&apos;s for, and your budget.
+                Say hello, ask anything, or compare budgets side-by-side.
               </p>
 
               <form
-                className="composer-card"
+                className="welcome-composer"
                 onSubmit={(e: FormEvent) => {
                   e.preventDefault();
                   void submitBrief(goalInput);
                 }}
               >
                 <input
-                  className="composer-input"
+                  className="welcome-input"
                   type="text"
                   value={goalInput}
                   onChange={(e) => setGoalInput(e.target.value)}
-                  placeholder="e.g. We are launching a sunscreen for college students and have ₹10 lakh"
-                  aria-label="Campaign brief"
+                  placeholder="Try 'hi' or 'We are launching a sunscreen for college students with ₹10 lakh'"
+                  aria-label="Campaign brief or greeting"
                 />
-                <button type="submit" className="btn btn-violet" disabled={loading}>
-                  {loading ? "Planning…" : "Build plan"}
+                <button type="submit" className="btn btn-cyan" disabled={loading}>
+                  {loading ? "Thinking…" : "Ask Northstar"}
                 </button>
               </form>
+
+              {welcomeReply && (
+                <div className="welcome-reply" role="status">
+                  <strong>Northstar:</strong> {welcomeReply}
+                </div>
+              )}
 
               <div className="starter-row">
                 {STARTER_PROMPTS.map((prompt) => (
@@ -601,16 +603,9 @@ export default function HomePage() {
               </div>
             </section>
           ) : (
-            <>
-              {data.infeasible && (
-                <div className="alert alert-error" role="alert">
-                  <strong>Could not build a plan:</strong> {data.infeasible.reason}{" "}
-                  {data.infeasible.suggestion}
-                </div>
-              )}
-
+            <div key={activeScenario?.id}>
               {approval && (
-                <div className="alert alert-success" role="region" aria-label="Saved approval">
+                <div className="alert alert-success" role="region" aria-label="Approval receipt">
                   <div>
                     <strong>Saved approval: {approval.approval_id}</strong>
                     <div className="mono">SHA-256: {approval.plan_hash}</div>
@@ -625,86 +620,90 @@ export default function HomePage() {
                 </div>
               )}
 
-              {data.plan && (
-                <div className="workspace-grid">
-                  {/* LEFT COLUMN */}
-                  <div className="left-col">
-                    {/* HERO CARD */}
-                    <section
-                      className={`hero-card ${mobileTab !== "plan" ? "mobile-hidden" : ""}`}
-                      aria-label="Campaign headline"
-                    >
-                      <div className="hero-top">
-                        <div>
-                          <div className="hero-eyebrow">
-                            <span className="hero-eyebrow-desktop">Your plan is ready · </span>
-                            Expected reach
-                          </div>
+              {data.plan && data.brief && (
+                <>
+                  {/* 1. UPPER DASHBOARD BAR */}
+                  <section className="upper-dashboard" aria-label="Campaign upper dashboard">
+                    <div className="upper-row">
+                      <div className="upper-left">
+                        <div className="context-tags">
+                          <span className="ctx-tag">
+                            Product: <strong>{productLabel}</strong>
+                          </span>
+                          <span className="ctx-tag">
+                            Audience: <strong>{audienceLabel}</strong>
+                          </span>
+                          <span className="ctx-tag">
+                            Goal: <strong>{goalLabel}</strong>
+                          </span>
+                        </div>
+
+                        <div className="upper-reach-row">
                           <button
                             type="button"
                             className="hero-figure-btn"
                             onClick={() => openLedgerKey("expected_views")}
-                            title="Click to inspect source receipt"
+                            title="Inspect source receipt"
                           >
                             <span className="hero-number">
                               {formatCompact(heroRange?.p50 ?? data.plan.total_expected_views)}
                             </span>
-                            <span className="hero-unit">views</span>
+                            <span className="hero-unit">expected views</span>
                           </button>
                         </div>
 
-                        <div className="hero-kpis">
-                          <button
-                            type="button"
-                            className="hero-kpi"
-                            onClick={() => openLedgerKey("total_spend")}
-                          >
-                            <div className="hero-kpi-val">
-                              {formatInr(data.plan.total_spend_inr)}
+                        {heroRange && (
+                          <div className="upper-range">
+                            <div className="upper-range-track">
+                              <div
+                                className="upper-range-dot"
+                                style={{ left: `${heroDotPct}%` }}
+                                aria-hidden="true"
+                              />
                             </div>
-                            <div className="hero-kpi-lbl">{budgetUsedNote}</div>
-                          </button>
-                          <div className="hero-kpi" style={{ cursor: "default" }}>
-                            <div className="hero-kpi-val">{items.length}</div>
-                            <div className="hero-kpi-lbl">Creators</div>
+                            <div className="upper-range-labels">
+                              <span>Low {formatCompact(heroRange.p10)}</span>
+                              <span>8 times in 10 · Middle {formatCompact(heroRange.p50)}</span>
+                              <span>High {formatCompact(heroRange.p90)}</span>
+                            </div>
                           </div>
-                          <button
-                            type="button"
-                            className="hero-kpi"
-                            onClick={() => openLedgerKey("total_posts")}
-                          >
-                            <div className="hero-kpi-val">{data.plan.total_posts}</div>
-                            <div className="hero-kpi-lbl">Posts</div>
-                          </button>
-                        </div>
+                        )}
                       </div>
 
-                      {heroRange && (
-                        <div className="hero-range">
-                          <div className="hero-range-title">
-                            <strong>8 times in 10</strong>, you will land in this range
+                      <div className="upper-right">
+                        <button
+                          type="button"
+                          className="upper-kpi upper-kpi-budget"
+                          onClick={() => openLedgerKey("total_spend")}
+                        >
+                          <div className="upper-kpi-val">{formatInr(data.brief.budget_inr)}</div>
+                          <div className="upper-kpi-lbl">
+                            {formatInr(data.plan.total_spend_inr)} planned · SIMULATED
                           </div>
-                          <div className="hero-range-track">
-                            <div
-                              className="hero-range-dot"
-                              style={{ left: `${heroDotPct}%` }}
-                              aria-hidden="true"
-                            />
-                          </div>
-                          <div className="hero-range-labels">
-                            <span>Low {formatCompact(heroRange.p10)}</span>
-                            <span>
-                              <span className="mobile-only-inline">8 times in 10</span>
-                              <span className="desktop-only-inline">
-                                Middle {formatCompact(heroRange.p50)}
-                              </span>
-                            </span>
-                            <span>High {formatCompact(heroRange.p90)}</span>
-                          </div>
+                        </button>
+                        <div className="upper-kpi" style={{ cursor: "default" }}>
+                          <div className="upper-kpi-val">{allItems.length}</div>
+                          <div className="upper-kpi-lbl">Creators</div>
                         </div>
-                      )}
+                        <button
+                          type="button"
+                          className="upper-kpi"
+                          onClick={() => openLedgerKey("total_posts")}
+                        >
+                          <div className="upper-kpi-val">{data.plan.total_posts}</div>
+                          <div className="upper-kpi-lbl">Posts</div>
+                        </button>
+                        <div className="upper-kpi" style={{ cursor: "default" }}>
+                          <div className="upper-kpi-val" style={{ color: "#6ee7b7" }}>
+                            {(data.selected_flags ?? []).length}
+                          </div>
+                          <div className="upper-kpi-lbl">Flagged picks</div>
+                        </div>
+                      </div>
+                    </div>
 
-                      <div className="hero-chips">
+                    <div className="upper-chips">
+                      <div className="upper-chip-group">
                         <button
                           type="button"
                           className="hero-chip"
@@ -719,102 +718,278 @@ export default function HomePage() {
                         >
                           Prices: simulated
                         </button>
+                        <span className="hero-chip hero-chip-ok">
+                          ✓ Clean-first ({data.pool_flagged_count ?? 0} flagged held out)
+                        </span>
                         {data.price_of_caution?.is_nonzero && (
                           <button
                             type="button"
                             className="hero-chip"
                             onClick={() => openLedgerKey("price_of_caution")}
                           >
-                            Safety rules cost {data.price_of_caution.formatted} expected views
+                            Safety cost: {data.price_of_caution.formatted} views
                           </button>
                         )}
                       </div>
-                    </section>
 
-                    {/* MOBILE KPI ROW */}
-                    <div className={`mobile-kpi-row ${mobileTab !== "plan" ? "mobile-hidden" : ""}`}>
-                      <button
-                        type="button"
-                        className="mobile-kpi-card"
-                        onClick={() => openLedgerKey("total_spend")}
-                      >
-                        <div className="mobile-kpi-val">
-                          {formatInr(data.plan.total_spend_inr)}
-                        </div>
-                        <div className="mobile-kpi-lbl">Spend</div>
-                      </button>
-                      <div className="mobile-kpi-card" style={{ cursor: "default" }}>
-                        <div className="mobile-kpi-val">{items.length}</div>
-                        <div className="mobile-kpi-lbl">Creators</div>
-                      </div>
-                      <button
-                        type="button"
-                        className="mobile-kpi-card"
-                        onClick={() => openLedgerKey("total_posts")}
-                      >
-                        <div className="mobile-kpi-val">{data.plan.total_posts}</div>
-                        <div className="mobile-kpi-lbl">Posts</div>
-                      </button>
-                    </div>
-
-                    {/* OPTIONAL GOAL QUESTION (shown only when loss >= 5%) */}
-                    {data.question && (
-                      <section
-                        className={`question-card ${mobileTab !== "plan" ? "mobile-hidden" : ""}`}
-                        aria-label="Goal choice"
-                      >
-                        <div>
-                          <h3 className="question-title">What matters more to you?</h3>
-                          <p className="question-sub">
-                            The two goals back different creators. Picking wrong loses at least 5%.
-                          </p>
-                        </div>
-                        <div className="segmented" role="group" aria-label="Campaign goal">
+                      {data.question && (
+                        <div className="goal-inline" role="group" aria-label="Switch goal">
                           <button
                             type="button"
-                            className={`seg-btn ${data.brief.goal !== "engagement" ? "active" : ""}`}
+                            className={`goal-seg ${data.brief.goal !== "engagement" ? "active" : ""}`}
                             onClick={() => void chooseGoal("reach")}
                             disabled={loading}
                           >
-                            Reach · views
+                            Reach
                           </button>
                           <button
                             type="button"
-                            className={`seg-btn ${data.brief.goal === "engagement" ? "active" : ""}`}
+                            className={`goal-seg ${data.brief.goal === "engagement" ? "active" : ""}`}
                             onClick={() => void chooseGoal("engagement")}
                             disabled={loading}
                           >
-                            Engagement · likes
+                            Engagement
                           </button>
                         </div>
-                      </section>
-                    )}
+                      )}
+                    </div>
+                  </section>
 
-                    {/* MOBILE PRICE OF CAUTION & APPROVE */}
-                    {data.price_of_caution?.is_nonzero && (
-                      <div
-                        className={`mobile-caution-banner ${mobileTab !== "plan" ? "mobile-hidden" : ""}`}
-                      >
-                        <strong>Price of caution:</strong> safety rules trimmed{" "}
-                        {data.price_of_caution.formatted} expected views for more trustworthy picks.
+                  {/* 2. SECTION HEADER + TOP-RIGHT SCENARIO TABS (budget-10L / later chat - budget 2L) */}
+                  <div className="scenario-bar">
+                    <div className="section-meta">
+                      <h2>
+                        Top {visibleItems.length} of {allItems.length} recommended creators
+                      </h2>
+                      <span className="section-caption">
+                        {risingCount > 0
+                          ? `${risingCount} rising standout${risingCount === 1 ? "" : "s"} won on merit · `
+                          : ""}
+                        Zero flagged picks · ranked by expected views
+                      </span>
+                    </div>
+
+                    {scenarios.length > 0 && (
+                      <div className="scenario-tabs" role="tablist" aria-label="Saved budget plans">
+                        <div className="scenario-pills">
+                          {scenarios.map((sc) => (
+                            <button
+                              key={sc.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={sc.id === activeScenario?.id}
+                              className={`scenario-tab ${sc.id === activeScenario?.id ? "active" : ""}`}
+                              onClick={() => {
+                                setActiveScenarioId(sc.id);
+                                setShowAllCards(false);
+                              }}
+                            >
+                              <span className="scenario-tab-title">{sc.label}</span>
+                              <span className="scenario-tab-sub">{sc.sublabel}</span>
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     )}
+                  </div>
 
-                    <div
-                      className={`mobile-approve-wrap ${mobileTab !== "plan" ? "mobile-hidden" : ""}`}
-                    >
+                  {/* 3. CENTER 4-COLUMN ANIMATED CREATOR CARDS */}
+                  <section className="cards-row" aria-label="Recommended creator cards">
+                    {visibleItems.map((item, idx) => {
+                      const digits = item.creator_code.replace(/\D/g, "");
+                      const mult = item.posts >= 2 ? 1.8 : 1.0;
+                      const low = item.p10_views * mult;
+                      const high = item.p90_views * mult;
+                      const leftPct = Math.max(0, Math.min(95, (low / sharedScaleMax) * 100));
+                      const widthPct = Math.max(
+                        6,
+                        Math.min(100 - leftPct, ((high - low) / sharedScaleMax) * 100),
+                      );
+                      const dotVal = item.usual_views ?? item.recent_median_views;
+                      const dotPct = Math.max(
+                        3,
+                        Math.min(97, (dotVal / sharedScaleMax) * 100),
+                      );
+                      const mom = item.momentum;
+                      const momCls =
+                        mom === null || mom === undefined
+                          ? "mom-flat"
+                          : mom >= 1.1
+                            ? "mom-up"
+                            : mom < 0.85
+                              ? "mom-down"
+                              : "mom-flat";
+                      const bullets = buildCardBullets(item);
+                      const isReceiptOpen = Boolean(expandedReceipts[item.creator_code]);
+
+                      return (
+                        <article
+                          key={item.creator_code}
+                          className="creator-card"
+                          style={{ animationDelay: `${Math.min(idx, 8) * 60}ms` }}
+                        >
+                          <div className="card-head">
+                            <div className="card-id">
+                              <span
+                                className="avatar-tile"
+                                style={{ background: avatarBg(item.creator_code) }}
+                              >
+                                {digits}
+                              </span>
+                              <div style={{ minWidth: 0 }}>
+                                <div className="creator-code">{item.creator_code}</div>
+                                <div className="creator-sub">
+                                  {item.tier} · {item.topic}
+                                </div>
+                              </div>
+                            </div>
+                            {item.is_rising_standout && (
+                              <span className="rising-pill">↗ Rising</span>
+                            )}
+                          </div>
+
+                          <div className="card-hero-stat">
+                            <div>
+                              <div className="card-big-num">{formatCompact(dotVal)}</div>
+                              <div className="card-big-lbl">typical views / post</div>
+                            </div>
+                            <span className={`mom-pill ${momCls}`}>
+                              {mom !== null && mom !== undefined ? `${mom.toFixed(2)}×` : "—"}
+                            </span>
+                          </div>
+
+                          <div className="card-fee-row">
+                            <span className="card-fee-val">{formatInr(item.spend_inr)}</span>
+                            <span className="card-fee-posts">
+                              {item.posts} post{item.posts === 1 ? "" : "s"} · SIMULATED
+                            </span>
+                          </div>
+
+                          <div>
+                            <div className="card-range-head">
+                              <span>Likely, 8 in 10</span>
+                              <strong>
+                                {formatCompact(low)} – {formatCompact(high)}
+                              </strong>
+                            </div>
+                            <div className="card-range-track">
+                              <div
+                                className="card-range-fill"
+                                style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                              />
+                              <div
+                                className="card-range-dot"
+                                style={{ left: `${dotPct}%` }}
+                                title={`Typical post: ${formatCompact(dotVal)} views`}
+                              />
+                            </div>
+                          </div>
+
+                          <ul className="card-bullets">
+                            {bullets.map((b) => (
+                              <li key={b}>{b}</li>
+                            ))}
+                          </ul>
+
+                          <div className="card-status">
+                            ✓ Clean pick ·{" "}
+                            {item.format && item.format !== "Mixed format"
+                              ? item.format
+                              : item.confidence_label || "Verified"}
+                          </div>
+
+                          <button
+                            type="button"
+                            className="details-link"
+                            onClick={() =>
+                              setExpandedReceipts((prev) => ({
+                                ...prev,
+                                [item.creator_code]: !isReceiptOpen,
+                              }))
+                            }
+                          >
+                            {isReceiptOpen ? "Hide source & story ▴" : "Source & story ▾"}
+                          </button>
+
+                          {isReceiptOpen && (
+                            <div className="expanded-receipt">
+                              <div>{item.reasoning_story}</div>
+                              <div className="receipt-chips">
+                                <Badge
+                                  kind={item.views_label}
+                                  onClick={() => openLedgerKey("expected_views")}
+                                />
+                                <Badge
+                                  kind={item.price_label}
+                                  onClick={() => openLedgerKey("total_spend")}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </section>
+
+                  {/* STACKED CARD DECK TOGGLE WHEN >4 CREATORS */}
+                  {hiddenCount > 0 && (
+                    <div className="stack-deck-wrap">
                       <button
                         type="button"
-                        className="btn btn-approve"
-                        onClick={() => void handleApprove()}
-                        disabled={loading}
+                        className="stack-deck-btn"
+                        onClick={() => setShowAllCards((v) => !v)}
                       >
-                        {approval ? "Approved ✓" : "Approve plan"}
+                        <span>
+                          {showAllCards
+                            ? "Collapse extra creators back into stack"
+                            : `+${hiddenCount} more clean creator${hiddenCount === 1 ? "" : "s"} stacked in this plan`}
+                        </span>
+                        <span style={{ color: "var(--cyan-deep)" }}>
+                          {showAllCards ? "Stack ▴" : "Fan out ▾"}
+                        </span>
                       </button>
-                      <div
-                        className="footer-actions"
-                        style={{ marginTop: 12, justifyContent: "center" }}
-                      >
+                    </div>
+                  )}
+
+                  {/* COMPACT COLLAPSIBLE ALTERNATIVES & FOOTER */}
+                  <section className="secondary-section">
+                    <details>
+                      <summary className="skipped-toggle">
+                        <span>
+                          Who we skipped &amp; held out ({data.plan.skipped_creators.length} other
+                          candidates · {data.pool_flagged_count ?? 0} flagged &ldquo;worth
+                          checking&rdquo;)
+                        </span>
+                        <span className="muted">Inspect ▾</span>
+                      </summary>
+                      <div className="skipped-list">
+                        {alternatives.map((alt) => (
+                          <div key={alt.creator_code} className="skipped-row">
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <strong>{alt.creator_code}</strong>{" "}
+                              <span className="muted">
+                                · {alt.highlight_tag} · {alt.topic}
+                              </span>
+                              <div className="muted">{alt.reason}</div>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => void sendMessage(`Why not ${alt.creator_code}?`)}
+                            >
+                              Ask why
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+
+                    <div className="footer-strip">
+                      <span>
+                        YouNiverse (CC BY 4.0, Zenodo 4650046) · Data ends 2019 · Prices are
+                        SIMULATED · Works offline (DEMO_OFFLINE=1)
+                      </span>
+                      <div className="footer-actions">
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
@@ -838,463 +1013,94 @@ export default function HomePage() {
                         </button>
                       </div>
                     </div>
-
-                    {/* YOUR CREATORS 2-COLUMN GRID */}
-                    <section
-                      className={mobileTab !== "creators" ? "mobile-hidden" : ""}
-                      aria-label="Recommended creators"
-                    >
-                      <div className="section-head" style={{ marginBottom: 12 }}>
-                        <h2>Your {items.length} creators</h2>
-                        <span className="section-caption">
-                          {items.filter((i) => i.is_rising_standout).length > 0
-                            ? `${items.filter((i) => i.is_rising_standout).length} rising standout${items.filter((i) => i.is_rising_standout).length === 1 ? "" : "s"} won on merit · `
-                            : ""}
-                          Range bars share one scale, 0 to {formatCompact(sharedScaleMax)} views
-                        </span>
-                      </div>
-
-                      <div className="creator-grid">
-                        {items.map((item) => {
-                          const codeDigits = item.creator_code.replace(/\D/g, "");
-                          const mult = item.posts >= 2 ? 1.8 : 1.0;
-                          const low = item.p10_views * mult;
-                          const high = item.p90_views * mult;
-                          const leftPct = Math.max(
-                            0,
-                            Math.min(96, (low / sharedScaleMax) * 100),
-                          );
-                          const widthPct = Math.max(
-                            4,
-                            Math.min(100 - leftPct, ((high - low) / sharedScaleMax) * 100),
-                          );
-                          const dotVal = item.usual_views ?? item.recent_median_views;
-                          const dotPct = Math.max(
-                            2,
-                            Math.min(98, (dotVal / sharedScaleMax) * 100),
-                          );
-                          const isFlagged = item.audit_status === "Worth checking";
-                          const momClass =
-                            item.momentum !== null && item.momentum !== undefined
-                              ? item.momentum >= 1.0
-                                ? "up"
-                                : item.momentum < 0.85
-                                  ? "down"
-                                  : ""
-                              : "";
-                          const bullets = buildCardBullets(item);
-                          const nicheText = [
-                            item.tier,
-                            item.format && item.format !== "Mixed format"
-                              ? shortFormatPlural(item.format)
-                              : item.topic,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ");
-                          const isReceiptOpen = Boolean(expandedReceipts[item.creator_code]);
-                          const isMobileOpen = mobileOpenCode === item.creator_code;
-
-                          return (
-                            <article
-                              key={item.creator_code}
-                              className={`creator-card ${isFlagged ? "flagged" : ""}`}
-                            >
-                              <button
-                                type="button"
-                                className="creator-card-head creator-card-toggle"
-                                onClick={() =>
-                                  setMobileOpenCode(isMobileOpen ? null : item.creator_code)
-                                }
-                              >
-                                <div className="creator-id-group">
-                                  <span
-                                    className="avatar-tile"
-                                    style={{ background: avatarColor(item.creator_code) }}
-                                  >
-                                    {codeDigits}
-                                  </span>
-                                  <div style={{ minWidth: 0 }}>
-                                    <div className="creator-code-row">
-                                      <span className="creator-code">{item.creator_code}</span>
-                                      {item.is_rising_standout && (
-                                        <span className="rising-pill">↗ Rising</span>
-                                      )}
-                                      <span
-                                        className={`creator-check-inline ${isFlagged ? "warn" : "ok"}`}
-                                      >
-                                        {isFlagged ? "! Check" : "✓"}
-                                      </span>
-                                    </div>
-                                    <div className="creator-sub">{nicheText}</div>
-                                  </div>
-                                </div>
-                                <div className="creator-price">
-                                  <div className="creator-price-val">
-                                    {formatInr(item.spend_inr)}
-                                  </div>
-                                  <div className="creator-posts">
-                                    {item.posts} post{item.posts === 1 ? "" : "s"}
-                                  </div>
-                                </div>
-                              </button>
-
-                              <div
-                                className={`creator-body ${
-                                  mobileTab === "creators" && !isMobileOpen ? "mobile-hidden" : ""
-                                }`}
-                              >
-                                <div className="mini-kpis">
-                                  <div className="mini-kpi">
-                                    <div className="mini-kpi-val">
-                                      {formatCompact(dotVal)}
-                                    </div>
-                                    <div className="mini-kpi-lbl">Typical post</div>
-                                  </div>
-                                  <div className="mini-kpi">
-                                    <div className={`mini-kpi-val ${momClass}`}>
-                                      {item.momentum !== null && item.momentum !== undefined
-                                        ? `${item.momentum.toFixed(2)}×`
-                                        : "—"}
-                                    </div>
-                                    <div className="mini-kpi-lbl">Recent vs usual</div>
-                                  </div>
-                                  <div className="mini-kpi">
-                                    <div className="mini-kpi-val">
-                                      {Math.round(item.views_per_1k_inr ?? 0).toLocaleString(
-                                        "en-IN",
-                                      )}
-                                    </div>
-                                    <div className="mini-kpi-lbl">Views per ₹1,000</div>
-                                  </div>
-                                </div>
-
-                                <div>
-                                  <div className="card-range-head">
-                                    <span>Likely views, 8 in 10</span>
-                                    <strong>
-                                      {formatCompact(low)} – {formatCompact(high)}
-                                    </strong>
-                                  </div>
-                                  <div className="card-range-track">
-                                    <div
-                                      className="card-range-fill"
-                                      style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                                    />
-                                    <div
-                                      className="card-range-dot"
-                                      style={{ left: `${dotPct}%` }}
-                                      title={`Typical post: ${formatCompact(dotVal)} views`}
-                                    />
-                                  </div>
-                                </div>
-
-                                <ul className="card-bullets">
-                                  {bullets.map((b) => (
-                                    <li key={b}>{b}</li>
-                                  ))}
-                                </ul>
-
-                                <div className={`status-banner ${isFlagged ? "warn" : "ok"}`}>
-                                  {isFlagged
-                                    ? "! Worth checking: unusual recent numbers. Forecast trimmed, held to 1 post"
-                                    : `✓ No flags · ${
-                                        item.confidence_label
-                                          ? item.confidence_label.toLowerCase()
-                                          : "moderate swing"
-                                      } in post views`}
-                                </div>
-
-                                <button
-                                  type="button"
-                                  className="details-link"
-                                  onClick={() =>
-                                    setExpandedReceipts((prev) => ({
-                                      ...prev,
-                                      [item.creator_code]: !isReceiptOpen,
-                                    }))
-                                  }
-                                >
-                                  {isReceiptOpen ? "Hide source & story ▴" : "Source & story ▾"}
-                                </button>
-
-                                {isReceiptOpen && (
-                                  <div className="expanded-receipt">
-                                    <div>{item.reasoning_story}</div>
-                                    <div className="receipt-chips">
-                                      <Badge
-                                        kind={item.views_label}
-                                        onClick={() => openLedgerKey("expected_views")}
-                                      />
-                                      <Badge
-                                        kind={item.price_label}
-                                        onClick={() => openLedgerKey("total_spend")}
-                                      />
-                                      <span className="muted">
-                                        {item.topic} · {item.format} · {item.n_hist ?? 0} prior
-                                        posts
-                                      </span>
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            </article>
-                          );
-                        })}
-                      </div>
-                    </section>
-
-                    {/* WHO WE SKIPPED, AND WHY */}
-                    {alternatives.length > 0 && (
-                      <section
-                        className={`card-surface ${mobileTab !== "plan" ? "mobile-hidden" : ""}`}
-                        aria-label="Who we skipped, and why"
-                      >
-                        <div className="section-head" style={{ marginBottom: 6 }}>
-                          <h2>Who we skipped, and why</h2>
-                        </div>
-                        <div className="skipped-list">
-                          {alternatives.map((alt) => (
-                            <div key={alt.creator_code} className="skipped-row">
-                              <div>
-                                <div className="skipped-code">{alt.creator_code}</div>
-                                <div className="skipped-tag">
-                                  {(alt.highlight_tag || "Alternative")
-                                    .replace(" skipped", "")
-                                    .replace(" alternative", "")}
-                                </div>
-                              </div>
-                              <div>
-                                <div className="skipped-headline">
-                                  {skippedHeadline(alt.reason)}
-                                </div>
-                                <div className="skipped-sub">
-                                  {alt.reason.includes(formatInr(alt.unit_price_inr))
-                                    ? alt.reason
-                                    : `${formatInr(alt.unit_price_inr)} · ${alt.reason}`}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                className="btn btn-outline-violet btn-sm"
-                                onClick={() => void sendMessage(`Why not ${alt.creator_code}?`)}
-                                disabled={loading}
-                              >
-                                Ask why
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-
-                        <details className="skipped-more">
-                          <summary>
-                            {extraSkipped.length} more candidate
-                            {extraSkipped.length === 1 ? "" : "s"} considered
-                            {(data.pool_flagged_count ?? 0) > 0
-                              ? ` · ${data.pool_flagged_count} other candidates flagged “worth checking”`
-                              : ""}
-                          </summary>
-                          <div className="skipped-more-table">
-                            {extraSkipped.map((s) => (
-                              <div key={s.creator_code} className="skipped-more-row">
-                                <span>
-                                  <strong>{s.creator_code}</strong> · {formatInr(s.unit_price_inr)}
-                                  {s.topic ? ` · ${s.topic}` : ""}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="details-link"
-                                  onClick={() => void sendMessage(`Why not ${s.creator_code}?`)}
-                                >
-                                  Ask why
-                                </button>
-                              </div>
-                            ))}
-                          </div>
-                        </details>
-                      </section>
-                    )}
-                  </div>
-
-                  {/* RIGHT STICKY RAIL */}
-                  <aside
-                    className={`right-rail ${mobileTab !== "ask" ? "mobile-hidden" : ""}`}
-                    aria-label="Ask Northstar and budget split"
-                  >
-                    <section className="ask-card">
-                      <div>
-                        <h2 className="ask-title">Ask Northstar</h2>
-                        <p className="ask-sub">Answers come from your data and ledger</p>
-                      </div>
-
-                      <div className="thread-box" aria-live="polite">
-                        {messages.length === 0 ? (
-                          <div className="muted" style={{ fontSize: "0.78rem" }}>
-                            Ask any question, compare two creators, or say{" "}
-                            <em>&ldquo;reduce the budget to ₹2 lakh&rdquo;</em>.
-                          </div>
-                        ) : (
-                          messages.map((m) => (
-                            <div
-                              key={m.id}
-                              className={`bubble ${
-                                m.role === "user" ? "bubble-user" : "bubble-assistant"
-                              }`}
-                            >
-                              {m.text}
-                              {m.diff?.changed && (
-                                <div>
-                                  <span className="diff-pill">
-                                    Plan updated
-                                    {m.diff.spend_delta_inr !== 0
-                                      ? ` · ${m.diff.spend_delta_inr > 0 ? "+" : ""}${formatInr(m.diff.spend_delta_inr)}`
-                                      : ""}
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-                          ))
-                        )}
-                        <div ref={threadEndRef} />
-                      </div>
-
-                      <div className="ask-chips">
-                        {QUICK_QUESTIONS.map((q) => (
-                          <button
-                            key={q}
-                            type="button"
-                            className="chip-btn"
-                            onClick={() => void sendMessage(q)}
-                            disabled={loading}
-                          >
-                            {q}
-                          </button>
-                        ))}
-                      </div>
-
-                      <form
-                        className="ask-form"
-                        onSubmit={(e: FormEvent) => {
-                          e.preventDefault();
-                          void sendMessage(chatInput);
-                        }}
-                      >
-                        <input
-                          className="ask-input"
-                          type="text"
-                          value={chatInput}
-                          onChange={(e) => setChatInput(e.target.value)}
-                          placeholder="Ask about this plan..."
-                          aria-label="Ask Northstar"
-                        />
-                        <button
-                          type="submit"
-                          className="btn btn-violet btn-sm"
-                          disabled={loading || !chatInput.trim()}
-                        >
-                          {loading ? "…" : "Ask"}
-                        </button>
-                      </form>
-                    </section>
-
-                    {/* Where the money goes */}
-                    <section className="card-surface spend-card" aria-label="Where the money goes">
-                      <h2 className="ask-title" style={{ fontSize: "0.94rem" }}>
-                        Where the money goes
-                      </h2>
-                      <div className="spend-bars">
-                        {items.map((item) => {
-                          const sharePct = (item.spend_inr / totalSpend) * 100;
-                          return (
-                            <div key={item.creator_code}>
-                              <div className="spend-row-top">
-                                <strong>{item.creator_code}</strong>
-                                <span>
-                                  {formatInr(item.spend_inr)} ·{" "}
-                                  {Number.isInteger(Math.round(sharePct * 10) / 10)
-                                    ? Math.round(sharePct)
-                                    : sharePct.toFixed(1)}
-                                  %
-                                </span>
-                              </div>
-                              <div className="spend-track">
-                                <div
-                                  className="spend-fill"
-                                  style={{ width: `${Math.max(4, Math.min(100, sharePct))}%` }}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  </aside>
-                </div>
+                  </section>
+                </>
               )}
-            </>
+            </div>
           )}
         </div>
       </main>
 
-      {/* Desktop Footer */}
-      <footer className="footer">
-        <div className="container footer-inner">
-          <span>
-            YouNiverse (CC BY 4.0, Zenodo 4650046) · Data ends 2019 · Prices are simulated · Works
-            offline
-          </span>
-          {data?.plan && (
-            <div className="footer-actions">
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => void openFastForward()}
-              >
-                Verify later
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => void openStandout()}
-              >
-                How it holds up
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => void openLeakAudit()}
-              >
-                Data &amp; leak audit
-              </button>
+      {/* 4. FLOATING BOTTOM CYAN CHATBOT BAR (matching wireframe) */}
+      {data?.plan && (
+        <div className="bottom-chat-dock" aria-label="Ask Northstar command bar">
+          {drawerOpen && messages.length > 0 && (
+            <div className="chat-drawer" role="region" aria-label="Conversation reply">
+              <div className="chat-drawer-head">
+                <span>Northstar assistant · answers from data &amp; ledger</span>
+                <button
+                  type="button"
+                  className="details-link"
+                  onClick={() => setDrawerOpen(false)}
+                >
+                  Hide ×
+                </button>
+              </div>
+              <div className="chat-drawer-body" aria-live="polite">
+                {messages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`bubble ${m.role === "user" ? "bubble-user" : "bubble-assistant"}`}
+                  >
+                    {m.text}
+                    {m.diff?.changed && (
+                      <div>
+                        <span className="diff-pill">
+                          New tab saved above
+                          {m.diff.spend_delta_inr !== 0
+                            ? ` · ${m.diff.spend_delta_inr > 0 ? "+" : ""}${formatInr(m.diff.spend_delta_inr)}`
+                            : ""}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ))}
+                <div ref={threadEndRef} />
+              </div>
             </div>
           )}
-        </div>
-      </footer>
 
-      {/* Mobile Bottom 3-Tab Navigation */}
-      {data?.plan && (
-        <nav className="mobile-nav" aria-label="Workspace sections">
-          <button
-            type="button"
-            className={`mobile-tab ${mobileTab === "plan" ? "active" : ""}`}
-            onClick={() => setMobileTab("plan")}
+          <div className="quick-row">
+            {QUICK_CHIPS.map((q) => (
+              <button
+                key={q}
+                type="button"
+                className="quick-chip"
+                onClick={() => void sendMessage(q)}
+                disabled={loading}
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+
+          <form
+            className="bottom-ask-bar"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              void sendMessage(chatInput);
+            }}
           >
-            Plan
-          </button>
-          <button
-            type="button"
-            className={`mobile-tab ${mobileTab === "creators" ? "active" : ""}`}
-            onClick={() => setMobileTab("creators")}
-          >
-            Creators
-          </button>
-          <button
-            type="button"
-            className={`mobile-tab ${mobileTab === "ask" ? "active" : ""}`}
-            onClick={() => setMobileTab("ask")}
-          >
-            Ask
-          </button>
-        </nav>
+            <button
+              type="submit"
+              className="ask-pill-btn"
+              disabled={loading || !chatInput.trim()}
+            >
+              {loading ? "…" : "ask"}
+            </button>
+            <input
+              className="bottom-ask-input"
+              type="text"
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              onFocus={() => {
+                if (messages.length > 0) setDrawerOpen(true);
+              }}
+              placeholder="Ask anything, say hi, or change the plan — e.g. 'reduce budget to 2 lakh'"
+              aria-label="Ask Northstar"
+            />
+          </form>
+        </div>
       )}
 
       {/* Receipt modal */}
