@@ -1,0 +1,118 @@
+{
+  "budget_inr": 1000000,
+  "cap": 0.4,
+  "clean_test_start": "2019-04-01",
+  "price_label": "SIMULATED",
+  "by_price_model": {
+    "followers": {
+      "price_label": "SIMULATED",
+      "n_dates": 1,
+      "win_rate_vs_most_followed": 1.0,
+      "win_rate_vs_views_per_inr": 1.0,
+      "win_rate_vs_random": 1.0,
+      "ci_diff_vs_most_followed": {
+        "mean": 25427228.0,
+        "ci_low_95": 25427228.0,
+        "ci_high_95": 25427228.0
+      },
+      "ci_diff_vs_views_per_inr": {
+        "mean": 4872642.0,
+        "ci_low_95": 4872642.0,
+        "ci_high_95": 4872642.0
+      },
+      "ci_diff_vs_random": {
+        "mean": 16092585.0,
+        "ci_low_95": 16092585.0,
+        "ci_high_95": 16092585.0
+      },
+      "dates": [
+        {
+          "as_of_date": "2019-04-01",
+          "overlaps_train_or_cal": false,
+          "price_label": "SIMULATED",
+          "ours": 28278301.0,
+          "most_followed": 2851073.0,
+          "best_views_per_inr": 23405659.0,
+          "random": 12185716.0,
+          "diff_vs_most_followed": 25427228.0,
+          "diff_vs_views_per_inr": 4872642.0,
+          "diff_vs_random": 16092585.0
+        }
+      ]
+    },
+    "views": {
+      "price_label": "SIMULATED",
+      "n_dates": 1,
+      "win_rate_vs_most_followed": 1.0,
+      "win_rate_vs_views_per_inr": 1.0,
+      "win_rate_vs_random": 1.0,
+      "ci_diff_vs_most_followed": {
+        "mean": 4102613.0,
+        "ci_low_95": 4102613.0,
+        "ci_high_95": 4102613.0
+      },
+      "ci_diff_vs_views_per_inr": {
+        "mean": 5047345.0,
+        "ci_low_95": 5047345.0,
+        "ci_high_95": 5047345.0
+      },
+      "ci_diff_vs_random": {
+        "mean": 499464.0,
+        "ci_low_95": 499464.0,
+        "ci_high_95": 499464.0
+      },
+      "dates": [
+        {
+          "as_of_date": "2019-04-01",
+          "overlaps_train_or_cal": false,
+          "price_label": "SIMULATED",
+          "ours": 6979092.0,
+          "most_followed": 2876479.0,
+          "best_views_per_inr": 1931747.0,
+          "random": 6479628.0,
+          "diff_vs_most_followed": 4102613.0,
+          "diff_vs_views_per_inr": 5047345.0,
+          "diff_vs_random": 499464.0
+        }
+      ]
+    },
+    "mixed": {
+      "price_label": "SIMULATED",
+      "n_dates": 1,
+      "win_rate_vs_most_followed": 1.0,
+      "win_rate_vs_views_per_inr": 0.0,
+      "win_rate_vs_random": 1.0,
+      "ci_diff_vs_most_followed": {
+        "mean": 5309428.0,
+        "ci_low_95": 5309428.0,
+        "ci_high_95": 5309428.0
+      },
+      "ci_diff_vs_views_per_inr": {
+        "mean": -196822.0,
+        "ci_low_95": -196822.0,
+        "ci_high_95": -196822.0
+      },
+      "ci_diff_vs_random": {
+        "mean": 4705258.0,
+        "ci_low_95": 4705258.0,
+        "ci_high_95": 4705258.0
+      },
+      "dates": [
+        {
+          "as_of_date": "2019-04-01",
+          "overlaps_train_or_cal": false,
+          "price_label": "SIMULATED",
+          "ours": 6367620.0,
+          "most_followed": 1058192.0,
+          "best_views_per_inr": 6564442.0,
+          "random": 1662362.0,
+          "diff_vs_most_followed": 5309428.0,
+          "diff_vs_views_per_inr": -196822.0,
+          "diff_vs_random": 4705258.0
+        }
+      ]
+    }
+  },
+  "pool_size": 80,
+  "note": "Single strictly out-of-sample test snapshot (2019-04-01 to 2019-06-30). Prices are SIMULATED. Non-posting creators count as 0 actual views."
+}
