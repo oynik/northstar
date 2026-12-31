@@ -9,7 +9,7 @@ import time
 from collections import defaultdict, deque
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -102,6 +102,98 @@ def create_app() -> FastAPI:
         version="0.7.0",
         description="Creator campaign budget co-pilot — stateless decision engine & guarded API.",
     )
+    chat_hits: dict[str, deque[float]] = defaultdict(deque)
+
+    class _PayloadTooLargeError(Exception):
+        pass
+
+    class _HardeningASGIMiddleware:
+        """Pure ASGI middleware avoiding Starlette BaseHTTPMiddleware request.body() deadlock."""
+
+        def __init__(self, asgi_app: Any) -> None:
+            self.app = asgi_app
+
+        async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+            if scope.get("type") != "http":
+                await self.app(scope, receive, send)
+                return
+
+            start = time.perf_counter()
+            method = str(scope.get("method", "GET")).upper()
+            path = str(scope.get("path", ""))
+            headers = {k.lower(): v for k, v in scope.get("headers") or []}
+
+            async def _send_json(status_code: int, detail: str) -> None:
+                resp = JSONResponse(status_code=status_code, content={"detail": detail})
+                await resp(scope, receive, send)
+
+            content_length = headers.get(b"content-length")
+            if content_length and content_length.isdigit() and int(content_length) > MAX_BODY_BYTES:
+                await _send_json(413, "Request payload is too large.")
+                return
+
+            if path == "/api/chat" and method == "POST":
+                limit = _get_chat_rate_limit()
+                now = time.monotonic()
+                client = scope.get("client")
+                ip = str(client[0]) if client else "unknown"
+                bucket = chat_hits[ip]
+                while bucket and now - bucket[0] > RATE_WINDOW_S:
+                    bucket.popleft()
+                if len(bucket) >= limit:
+                    await _send_json(429, "Chat rate limit exceeded. Please wait a minute.")
+                    return
+                bucket.append(now)
+
+            bytes_seen = 0
+            response_status = 500
+            response_started = False
+
+            async def _bounded_receive() -> dict[str, Any]:
+                nonlocal bytes_seen
+                msg = await receive()
+                if msg.get("type") == "http.request":
+                    bytes_seen += len(msg.get("body", b""))
+                    if bytes_seen > MAX_BODY_BYTES:
+                        raise _PayloadTooLargeError
+                return msg
+
+            async def _logging_send(msg: dict[str, Any]) -> None:
+                nonlocal response_status, response_started
+                if msg.get("type") == "http.response.start":
+                    response_status = int(msg.get("status", 200))
+                    response_started = True
+                await send(msg)
+
+            try:
+                await self.app(scope, _bounded_receive, _logging_send)
+            except _PayloadTooLargeError:
+                if not response_started:
+                    await _send_json(413, "Request payload is too large.")
+                return
+            except Exception:
+                logger.error(
+                    json.dumps({"event": "unhandled_error", "method": method, "path": path})
+                )
+                if not response_started:
+                    await _send_json(500, "Something went wrong while computing the plan.")
+                return
+
+            elapsed_ms = round((time.perf_counter() - start) * 1000.0, 1)
+            logger.info(
+                json.dumps(
+                    {
+                        "event": "http_request",
+                        "method": method,
+                        "path": path,
+                        "status": response_status,
+                        "elapsed_ms": elapsed_ms,
+                    }
+                )
+            )
+
+    # Register hardening first so CORS wraps outermost (preserving CORS headers on 413/429/500).
+    app.add_middleware(_HardeningASGIMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_get_allowed_origins(),
@@ -109,70 +201,6 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type"],
     )
-
-    chat_hits: dict[str, deque[float]] = defaultdict(deque)
-
-    @app.middleware("http")
-    async def hardening_middleware(request: Request, call_next: Any) -> Any:
-        start = time.perf_counter()
-        content_length = request.headers.get("content-length")
-        if content_length and content_length.isdigit() and int(content_length) > MAX_BODY_BYTES:
-            return JSONResponse(
-                status_code=413,
-                content={"detail": "Request payload is too large."},
-            )
-        if request.method == "POST":
-            body = await request.body()
-            if len(body) > MAX_BODY_BYTES:
-                return JSONResponse(
-                    status_code=413,
-                    content={"detail": "Request payload is too large."},
-                )
-
-        if request.url.path == "/api/chat" and request.method == "POST":
-            limit = _get_chat_rate_limit()
-            now = time.monotonic()
-            ip = request.client.host if request.client else "unknown"
-            bucket = chat_hits[ip]
-            while bucket and now - bucket[0] > RATE_WINDOW_S:
-                bucket.popleft()
-            if len(bucket) >= limit:
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": "Chat rate limit exceeded. Please wait a minute."},
-                )
-            bucket.append(now)
-
-        try:
-            response = await call_next(request)
-        except Exception:
-            logger.error(
-                json.dumps(
-                    {
-                        "event": "unhandled_error",
-                        "method": request.method,
-                        "path": request.url.path,
-                    }
-                )
-            )
-            return JSONResponse(
-                status_code=500,
-                content={"detail": "Something went wrong while computing the plan."},
-            )
-
-        elapsed_ms = round((time.perf_counter() - start) * 1000.0, 1)
-        logger.info(
-            json.dumps(
-                {
-                    "event": "http_request",
-                    "method": request.method,
-                    "path": request.url.path,
-                    "status": response.status_code,
-                    "elapsed_ms": elapsed_ms,
-                }
-            )
-        )
-        return response
 
     @app.get("/health", response_model=HealthResponse)
     def health() -> Any:
