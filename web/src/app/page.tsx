@@ -503,11 +503,12 @@ export default function HomePage() {
     <div className="app-shell">
       <header className="topbar">
         <div className="container topbar-inner">
-          <button type="button" className="brand-mark" onClick={resetToWelcome}>
-            <span className="brand-icon" aria-hidden="true">
-              ✦
-            </span>
-            <span>NORTHSTAR</span>
+          <button type="button" className="brand-mark" onClick={resetToWelcome} aria-label="Northstar home">
+            <img
+              src="/northstar-logo.png"
+              alt="Northstar"
+              className="brand-logo"
+            />
           </button>
 
           <div className="topbar-right">

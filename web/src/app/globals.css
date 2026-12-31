@@ -98,70 +98,87 @@ body {
   padding: 0 24px;
 }
 
-/* Slim top navbar */
+/* Ultra-thin frosted top navbar */
 .topbar {
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow: 0 1px 10px rgba(10, 17, 40, 0.04);
   position: sticky;
   top: 0;
   z-index: 40;
 }
 
 .topbar-inner {
-  height: 58px;
+  height: 48px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
 }
 
 .brand-mark {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
   border: none;
   background: transparent;
   padding: 0;
   cursor: pointer;
-  font: inherit;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  font-size: 0.92rem;
-  color: var(--navy);
+  height: 38px;
+  overflow: hidden;
+  border-radius: 6px;
 }
 
-.brand-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, #06b6d4 0%, #4f46e5 100%);
-  color: #ffffff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.95rem;
-  box-shadow: 0 4px 12px rgba(6, 182, 212, 0.35);
+.brand-mark:hover {
+  opacity: 0.86;
+}
+
+.brand-logo {
+  height: 70px;
+  width: auto;
+  display: block;
+  mix-blend-mode: multiply;
+  object-fit: contain;
 }
 
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+
+.topbar .btn-sm {
+  min-height: 29px;
+  padding: 4px 12px;
+  font-size: 0.74rem;
+  border-radius: 999px;
 }
 
 .mode-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 700;
   border-radius: 999px;
-  padding: 4px 10px;
+  padding: 3px 10px;
   background: #ecfeff;
   color: #0e7490;
   border: 1px solid #a5f3fc;
   white-space: nowrap;
+}
+
+@keyframes softPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.88);
+  }
 }
 
 .mode-dot {
@@ -169,11 +186,12 @@ body {
   height: 6px;
   border-radius: 50%;
   background: #06b6d4;
+  animation: softPulse 2.2s ease-in-out infinite;
 }
 
 .main {
   flex: 1;
-  padding: 20px 0 132px;
+  padding: 14px 0 124px;
 }
 
 /* Buttons */
@@ -363,8 +381,8 @@ body {
   overflow: hidden;
   background: var(--hero-grad);
   color: #ffffff;
-  border-radius: 26px;
-  padding: 22px 28px;
+  border-radius: 22px;
+  padding: 16px 24px;
   box-shadow: var(--shadow-hero);
   animation: fadeInUp 0.3s ease both;
 }
@@ -445,7 +463,7 @@ body {
 }
 
 .hero-number {
-  font-size: clamp(2.2rem, 3.6vw, 3rem);
+  font-size: clamp(1.95rem, 3.1vw, 2.55rem);
   font-weight: 800;
   letter-spacing: -0.035em;
   line-height: 1;
@@ -537,8 +555,8 @@ body {
 .upper-chips {
   position: relative;
   z-index: 1;
-  margin-top: 14px;
-  padding-top: 12px;
+  margin-top: 11px;
+  padding-top: 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
   display: flex;
   justify-content: space-between;
@@ -702,12 +720,12 @@ body {
   position: relative;
   background: #ffffff;
   border: 1px solid var(--border);
-  border-radius: 24px;
-  padding: 20px 18px 16px;
+  border-radius: 22px;
+  padding: 16px 16px 13px;
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 11px;
   overflow: hidden;
   transition:
     transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
