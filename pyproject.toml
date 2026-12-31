@@ -1,0 +1,30 @@
+[project]
+name = "northstar"
+version = "0.0.0"
+description = "Creator campaign budget co-pilot that shows trade-offs, uncertainty ranges, and plan break points."
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = [
+    ".venv",
+    "node_modules",
+    ".next",
+    "data",
+    "artifacts",
+    "notebooks",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+pythonpath = ["."]
