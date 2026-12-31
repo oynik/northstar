@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import os
+import time
+from collections import defaultdict, deque
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from api.llm import (
     AddExclusionTool,
@@ -42,6 +47,23 @@ from core.standout import (
     compute_plan_stability,
     load_leak_report,
 )
+
+logger = logging.getLogger("northstar.api")
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+
+MAX_BODY_BYTES = 262_144  # 256 KB
+RATE_WINDOW_S = 60.0
+
+
+def _get_chat_rate_limit() -> int:
+    try:
+        return max(1, int(os.getenv("CHAT_RATE_LIMIT", "30")))
+    except ValueError:
+        return 30
+
+
+def _require_real_artifacts() -> bool:
+    return os.getenv("REQUIRE_ARTIFACTS", "0").strip().lower() in {"1", "true", "yes"}
 
 
 def _get_allowed_origins() -> list[str]:
@@ -88,9 +110,78 @@ def create_app() -> FastAPI:
         allow_headers=["Content-Type"],
     )
 
+    chat_hits: dict[str, deque[float]] = defaultdict(deque)
+
+    @app.middleware("http")
+    async def hardening_middleware(request: Request, call_next: Any) -> Any:
+        start = time.perf_counter()
+        content_length = request.headers.get("content-length")
+        if content_length and content_length.isdigit() and int(content_length) > MAX_BODY_BYTES:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "Request payload is too large."},
+            )
+        if request.method == "POST":
+            body = await request.body()
+            if len(body) > MAX_BODY_BYTES:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": "Request payload is too large."},
+                )
+
+        if request.url.path == "/api/chat" and request.method == "POST":
+            limit = _get_chat_rate_limit()
+            now = time.monotonic()
+            ip = request.client.host if request.client else "unknown"
+            bucket = chat_hits[ip]
+            while bucket and now - bucket[0] > RATE_WINDOW_S:
+                bucket.popleft()
+            if len(bucket) >= limit:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Chat rate limit exceeded. Please wait a minute."},
+                )
+            bucket.append(now)
+
+        try:
+            response = await call_next(request)
+        except Exception:
+            logger.error(
+                json.dumps(
+                    {
+                        "event": "unhandled_error",
+                        "method": request.method,
+                        "path": request.url.path,
+                    }
+                )
+            )
+            return JSONResponse(
+                status_code=500,
+                content={"detail": "Something went wrong while computing the plan."},
+            )
+
+        elapsed_ms = round((time.perf_counter() - start) * 1000.0, 1)
+        logger.info(
+            json.dumps(
+                {
+                    "event": "http_request",
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": response.status_code,
+                    "elapsed_ms": elapsed_ms,
+                }
+            )
+        )
+        return response
+
     @app.get("/health", response_model=HealthResponse)
-    def health() -> HealthResponse:
+    def health() -> Any:
         status = load_artifact_status()
+        if _require_real_artifacts() and not status["has_real_artifacts"]:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "missing_artifacts", "detail": "Real artifacts required."},
+            )
         return HealthResponse(
             status="ok",
             artifact_version=status["artifact_version"],
