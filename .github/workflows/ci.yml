@@ -34,6 +34,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
+      - name: Install pipeline test dependencies
+        run: pip install -r requirements-pipeline.txt
+
       - name: Lint and format check
         run: |
           ruff check .
