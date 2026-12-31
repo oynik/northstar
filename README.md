@@ -66,7 +66,7 @@ make check
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-api.txt -r requirements-dev.txt
 Push-Location web; npm ci; Pop-Location
 
 # Run checks
