@@ -1,0 +1,34 @@
+{
+  "lightgbm_version": "4.6.0",
+  "target_coverage": 0.8,
+  "Q": -0.016648131086486828,
+  "n_train": 1953077,
+  "n_cal": 230192,
+  "n_test": 222545,
+  "mae_model": 0.8227659762526434,
+  "mae_recent_median": 0.8427223464672787,
+  "mae_recent_mean": 1.142962776673426,
+  "beats_recent_median": true,
+  "beats_recent_mean": true,
+  "coverage": 0.7944775214001663,
+  "median_width": 2.543112482332703,
+  "pinball": {
+    "p10": 0.17065604999532336,
+    "p25": 0.3097998001122459,
+    "p50": 0.4113829881263217,
+    "p90": 0.2206854749889
+  },
+  "spearman_views": 0.8862662495003897,
+  "bootstrap_gain_over_recent_median": {
+    "mean": 0.01995637021463532,
+    "ci_low_95": 0.005410465662980082,
+    "ci_high_95": 0.029965872768725706,
+    "n_creators": 8408
+  },
+  "bootstrap_gain_over_recent_mean": {
+    "mean": 0.3201968004207826,
+    "ci_low_95": 0.2929285710504864,
+    "ci_high_95": 0.34927604171089527,
+    "n_creators": 8408
+  }
+}

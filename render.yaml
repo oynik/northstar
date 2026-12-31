@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: northstar-api
+    runtime: docker
+    branch: main
+    healthCheckPath: /health
+    plan: free
+    envVars:
+      - key: DEMO_OFFLINE
+        value: "1"
+      - key: LLM_TIMEOUT_S
+        value: "8"
+      - key: LLM_MODEL
+        value: "gemini-2.0-flash"
+      - key: LLM_API_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false

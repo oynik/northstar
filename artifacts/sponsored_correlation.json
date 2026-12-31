@@ -1,0 +1,9 @@
+{
+  "supported": true,
+  "n_sponsored": 1707,
+  "n_organic": 217967,
+  "median_log_ratio_diff": -0.0452,
+  "multiplier_correlation": 0.9558,
+  "note": "Observed correlation only \u2014 sponsored posts are not randomly assigned, so this is NOT a causal effect.",
+  "causal_claim": false
+}

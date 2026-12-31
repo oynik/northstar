@@ -1,0 +1,26 @@
+{
+  "dataset": "YouNiverse (CC BY 4.0, Zenodo 4650046)",
+  "all_automated_checks_passed": true,
+  "checks": {
+    "as_of_join_strictly_earlier": true,
+    "history_strictly_earlier_days": true,
+    "forbidden_columns_absent": true,
+    "titles_dropped_from_features": true,
+    "cutoff_perturbation_identical": true
+  },
+  "n_feature_rows": 3240112,
+  "known_unfixable_leaks": [
+    {
+      "id": "late_crawl_history_views",
+      "summary": "Historical video views/likes collected Oct-Nov 2019."
+    },
+    {
+      "id": "late_crawl_training_labels",
+      "summary": "Training labels reflect late-2019 counts."
+    },
+    {
+      "id": "deleted_video_survivorship",
+      "summary": "Deleted/private videos missing from dataset."
+    }
+  ]
+}
