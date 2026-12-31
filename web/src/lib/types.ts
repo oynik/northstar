@@ -196,3 +196,48 @@ export interface FastForwardResponse {
   total_actual_views: number | null;
   rows: FastForwardRow[];
 }
+
+export interface StabilityRow {
+  creator_code: string;
+  selected_worlds: number;
+  total_worlds: number;
+  selection_share: number;
+  summary: string;
+}
+
+export interface FlipPointRow {
+  creator_code: string;
+  forced_in: boolean;
+  price_flip_inr: number | null;
+  price_headroom_pct: number | null;
+  forecast_flip_views: number | null;
+  forecast_cushion_pct: number | null;
+  summary: string;
+}
+
+export interface TripwireRow {
+  creator_code: string;
+  posts: number;
+  low_threshold_views: number;
+  action: string;
+  rule: string;
+}
+
+export interface StandoutResponse {
+  stability: {
+    n_worlds: number;
+    price_models: string[];
+    price_label: ProvenanceBadge;
+    creators: StabilityRow[];
+  } | null;
+  flip_points: FlipPointRow[];
+  tripwires: TripwireRow[];
+}
+
+export interface LeakReportResponse {
+  dataset: string;
+  status?: string;
+  all_automated_checks_passed: boolean | null;
+  note?: string;
+  known_unfixable_leaks: { id: string; severity: string; summary: string }[];
+}
