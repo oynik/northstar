@@ -1,0 +1,16 @@
+{
+  "dataset": "YouNiverse (CC BY 4.0, Zenodo 4650046)",
+  "channels_selected": 10000,
+  "videos_kept": 3299088,
+  "sponsored_videos": 20169,
+  "weekly_rows_kept": 1334813,
+  "active_creators_before_2019_04_01": 9848,
+  "niche_creators_before_2019_04_01": {
+    "skincare": 1800,
+    "beauty": 5149,
+    "college_life": 6856,
+    "outdoor": 6261
+  },
+  "titles_shipped": false,
+  "raw_ids_shipped": false
+}
