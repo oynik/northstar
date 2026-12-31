@@ -86,13 +86,22 @@ def audit_creators(
     )
 
     metric_specs = (
-        ("growth_4w", "weekly subscriber gains"),
-        ("views_per_sub", "views per subscriber"),
-        ("like_rate", "like ratio"),
+        ("growth_4w", "weekly subscriber gains", "log1p"),
+        ("views_per_sub", "views per subscriber", "log1p"),
+        ("like_rate", "like ratio", "linear"),
     )
-    for attr, human_name in metric_specs:
+    for attr, human_name, scale in metric_specs:
         raw_vals = [getattr(t, attr) for t in items]
-        z_vals = robust_z_scores(raw_vals)
+        if scale == "log1p":
+            z_input: list[float | None] = [
+                float(np.log1p(max(-0.99, float(v))))
+                if (v is not None and np.isfinite(v))
+                else None
+                for v in raw_vals
+            ]
+        else:
+            z_input = raw_vals
+        z_vals = robust_z_scores(z_input)
         for target, val, z in zip(items, raw_vals, z_vals, strict=True):
             if z is None or val is None:
                 continue

@@ -32,9 +32,10 @@ def test_real_pool_balanced_rich_reasoning_and_custom_qa(monkeypatch) -> None:
         assert "reasoning_aspects" in item
         assert item["topic"] in item["reasoning_story"]
 
-    # Balanced topic pool surfaces both requested niches for sunscreen + college students.
-    topics_selected = {item["topic"] for item in items}
-    assert "Skincare" in topics_selected and "College life" in topics_selected
+    # Brand-first clean lineup: zero flagged picks in primary plan (risky creators held out).
+    assert len(data["selected_flags"]) == 0
+    assert all(item["audit_status"] == "No flags" for item in items)
+    assert data["pool_flagged_count"] > 0
 
     # Closest alternatives capped at 3 (no 27-row wall).
     alts = data["plan"]["closest_alternatives"]
@@ -175,3 +176,30 @@ def test_budget_change_commands_actually_resolve_plan(monkeypatch) -> None:
     assert r7["action"] == "explain"
     assert "budget split" in r7["chat_reply"].lower()
     assert "%" in r7["chat_reply"]
+
+    # Monotonic reach ladder & immutable simulated prices across budgets
+    p200 = client.post(
+        "/api/plan", json={"sentence": "Product for students with ₹2 lakh budget"}
+    ).json()
+    p600 = client.post(
+        "/api/plan", json={"sentence": "Product for students with ₹6 lakh budget"}
+    ).json()
+    p1000 = client.post(
+        "/api/plan", json={"sentence": "Product for students with ₹10 lakh budget"}
+    ).json()
+    assert (
+        p200["range"]["p50"] < base["range"]["p50"] < p600["range"]["p50"] < p1000["range"]["p50"]
+    )
+
+    prices_300 = {i["creator_code"]: i["unit_price_inr"] for i in base["plan"]["items"]}
+    prices_1000 = {i["creator_code"]: i["unit_price_inr"] for i in p1000["plan"]["items"]}
+    for code in set(prices_300) & set(prices_1000):
+        assert prices_300[code] == prices_1000[code]
+
+    # Rising standouts answerable directly
+    r8 = client.post(
+        "/api/chat",
+        json={"brief": p1000["brief"], "message": "Are there any rising creators in this plan?"},
+    ).json()
+    assert r8["action"] == "explain"
+    assert "rising" in r8["chat_reply"].lower()

@@ -847,8 +847,10 @@ export default function HomePage() {
                       <div className="section-head" style={{ marginBottom: 12 }}>
                         <h2>Your {items.length} creators</h2>
                         <span className="section-caption">
-                          Range bars share one scale, 0 to {formatCompact(sharedScaleMax)} views ·
-                          dot = typical post
+                          {items.filter((i) => i.is_rising_standout).length > 0
+                            ? `${items.filter((i) => i.is_rising_standout).length} rising standout${items.filter((i) => i.is_rising_standout).length === 1 ? "" : "s"} won on merit · `
+                            : ""}
+                          Range bars share one scale, 0 to {formatCompact(sharedScaleMax)} views
                         </span>
                       </div>
 
@@ -914,6 +916,9 @@ export default function HomePage() {
                                   <div style={{ minWidth: 0 }}>
                                     <div className="creator-code-row">
                                       <span className="creator-code">{item.creator_code}</span>
+                                      {item.is_rising_standout && (
+                                        <span className="rising-pill">↗ Rising</span>
+                                      )}
                                       <span
                                         className={`creator-check-inline ${isFlagged ? "warn" : "ok"}`}
                                       >

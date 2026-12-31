@@ -69,23 +69,28 @@ def simulate_prices(
     mixed_sigma: float = MIXED_LOGNORMAL_SIGMA,
     seed: int = 42,
     manager_overrides: dict[str, int] | None = None,
+    fixed_coefficients: tuple[float, float] | None = None,
 ) -> dict[str, PricedQuote]:
     """Generate simulated creator prices under `followers`, `views`, or `mixed`.
 
     Every generated price is labelled `SIMULATED`. Any creator in `manager_overrides`
-    uses the manager's quote and is labelled `MANAGER`.
+    uses the manager's quote and is labelled `MANAGER`. When `fixed_coefficients`
+    is supplied, prices stay invariant to the caller's live budget.
     """
     if model not in PRICE_MODELS:
         raise ValueError(f"Unknown price model {model!r}; expected one of {PRICE_MODELS}.")
 
     codes = sorted(set(subs) | set(usual_views))
-    a, b = calibrate_price_coefficients(
-        subs=subs,
-        usual_views=usual_views,
-        budget_inr=budget_inr,
-        target_posts=target_posts,
-        followers_exponent=followers_exponent,
-    )
+    if fixed_coefficients is not None:
+        a, b = float(fixed_coefficients[0]), float(fixed_coefficients[1])
+    else:
+        a, b = calibrate_price_coefficients(
+            subs=subs,
+            usual_views=usual_views,
+            budget_inr=budget_inr,
+            target_posts=target_posts,
+            followers_exponent=followers_exponent,
+        )
     overrides = manager_overrides or {}
     rng = np.random.default_rng(seed)
     quotes: dict[str, PricedQuote] = {}

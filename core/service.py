@@ -28,7 +28,7 @@ from agents.intel import IntelCard, build_intel_card
 from core.fixtures import TEXTBOOK_CREATORS, TEXTBOOK_FIXTURE_VERSION
 from core.ledger import Ledger, format_inr, format_views_compact, validate_and_render
 from core.optimise import GoalMode, InfeasiblePlan, OptimisedPlan, optimise_plan, why_not
-from core.prices import PriceModel, simulate_prices
+from core.prices import PricedQuote, PriceModel, calibrate_price_coefficients, simulate_prices
 from core.reasoning import (
     CreatorProfile,
     answer_custom_question,
@@ -36,6 +36,7 @@ from core.reasoning import (
     build_skipped_human_reason,
     classify_tier,
     confidence_label,
+    is_rising_standout,
     pick_closest_alternatives,
     pretty_format,
     pretty_topic,
@@ -46,7 +47,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_ARTIFACTS_DIR = ROOT_DIR / "artifacts"
 ASK_LOSS_THRESHOLD = 0.05  # Policy threshold from docs/IMPLEMENTATION_PLAN.md p. 16.
 MODEL_VERSION_FIXTURE = "fixture-pulp-v0.7"
-LIVE_POOL_SIZE = 30
+REFERENCE_BUDGET_INR = 1_000_000
+LIVE_POOL_SIZE = 180
 ORGANIC_DISCLAIMER = "These are organic uploads, not sponsored posts."
 REAL_DATA_NOTICE = (
     "YouNiverse real creators (CC BY 4.0, data ends 2019). Forecasts from LightGBM "
@@ -226,46 +228,79 @@ def _pick_by_topic_balance(
     return df.loc[picked_indices]
 
 
+@lru_cache(maxsize=6)
+def _reference_price_table(candidates_path: str, price_model: PriceModel) -> dict[str, PricedQuote]:
+    """Build ONE immutable simulated price table across all valid creators.
+
+    Coefficients (a, b) are calibrated ONCE at ₹10L on active sponsorable creators
+    (`usual_views >= 25k`, `posts_30d >= 1`) so every creator keeps the exact same
+    `SIMULATED` fee regardless of the manager's budget, topic, or pool subset.
+    """
+    df = _cached_candidates_df(candidates_path)
+    valid = df.dropna(subset=["subs", "usual_views", "p50_views", "p25_views"])
+    valid = valid.loc[
+        (valid["subs"] > 0) & (valid["usual_views"] > 0) & (valid["n_hist"] >= 5)
+    ].sort_values("code")
+
+    bench = valid.loc[(valid["posts_30d"].fillna(0) >= 1) & (valid["usual_views"] >= 25_000)]
+    if len(bench) < 50:
+        bench = valid
+    bench_subs = {str(r.code): float(r.subs) for r in bench.itertuples(index=False)}
+    bench_usual = {str(r.code): float(r.usual_views) for r in bench.itertuples(index=False)}
+    fixed_coeffs = calibrate_price_coefficients(
+        subs=bench_subs,
+        usual_views=bench_usual,
+        budget_inr=REFERENCE_BUDGET_INR,
+        target_posts=7.5,
+    )
+
+    all_subs = {str(r.code): float(r.subs) for r in valid.itertuples(index=False)}
+    all_usual = {str(r.code): float(r.usual_views) for r in valid.itertuples(index=False)}
+    return simulate_prices(
+        subs=all_subs,
+        usual_views=all_usual,
+        model=price_model,
+        budget_inr=REFERENCE_BUDGET_INR,
+        target_posts=7.5,
+        seed=42,
+        fixed_coefficients=fixed_coeffs,
+    )
+
+
 def _select_balanced_pool(
     valid: pd.DataFrame,
     requested_topics: list[str] | None = None,
     target_size: int = LIVE_POOL_SIZE,
 ) -> pd.DataFrame:
-    """Build a balanced pre-2019-04-01 pool across Large, Mid-tier, Rising & requested topics.
+    """Build a brand-first active niche pool where all creator sizes compete fairly.
 
-    Prefers active creators (`posts_30d >= 1`) so recommendations are currently uploading.
+    Prefers active creators (`posts_30d >= 1`), gives full room to the highest-reach
+    creators in every requested topic, AND includes high-efficiency rising creators
+    so genuine hidden gems can win strictly on expected reach per rupee (no forced quota).
     """
     active = valid.loc[valid["posts_30d"].fillna(0) >= 1].copy()
-    work = active if len(active) >= target_size else valid.copy()
+    work = active if len(active) >= min(target_size, len(valid)) else valid.copy()
     if len(work) <= target_size:
         return work.sort_values("code").reset_index(drop=True)
 
     topics = requested_topics or sorted(work["topic"].dropna().astype(str).unique().tolist())
-    q35 = float(work["subs"].quantile(0.35))
-    q75 = float(work["subs"].quantile(0.75))
-    large_df = work.loc[work["subs"] >= q75].copy()
-    mid_df = work.loc[(work["subs"] >= q35) & (work["subs"] < q75)].copy()
-    rising_df = work.loc[work["subs"] < q35].copy()
-
-    per_tier = max(4, target_size // 3)
-    large_pick = _pick_by_topic_balance(large_df, topics, per_tier, ["subs", "code"], [False, True])
-    mid_df["_score"] = mid_df["usual_views"] / mid_df["subs"].clip(lower=1.0)
-    mid_pick = _pick_by_topic_balance(mid_df, topics, per_tier, ["_score", "code"], [False, True])
-    rising_df["_mom"] = rising_df["momentum"].fillna(1.0)
-    rising_pick = _pick_by_topic_balance(
-        rising_df, topics, per_tier, ["_mom", "usual_views", "code"], [False, False, True]
+    # 75% highest expected reach (brand-first) + 25% top reach-efficiency (rising gems compete).
+    reach_quota = int(round(target_size * 0.75))
+    reach_pick = _pick_by_topic_balance(
+        work, topics, reach_quota, ["p50_views", "code"], [False, True]
     )
-
-    combined = pd.concat([large_pick, mid_pick, rising_pick], ignore_index=True)
-    combined = combined.drop_duplicates(subset=["code"])
-    if len(combined) < target_size:
-        rest = work.loc[~work["code"].isin(set(combined["code"]))]
-        fill = _pick_by_topic_balance(
-            rest, topics, target_size - len(combined), ["usual_views", "code"], [False, True]
-        )
-        combined = pd.concat([combined, fill], ignore_index=True)
+    rest = work.loc[~work["code"].isin(set(reach_pick["code"]))].copy()
+    rest["_eff"] = rest["p50_views"] / (rest["subs"].clip(lower=1.0) ** 0.8)
+    eff_pick = _pick_by_topic_balance(
+        rest,
+        topics,
+        target_size - len(reach_pick),
+        ["_eff", "p50_views", "code"],
+        [False, False, True],
+    )
+    combined = pd.concat([reach_pick, eff_pick], ignore_index=True).drop_duplicates(subset=["code"])
     return (
-        combined.drop(columns=[c for c in ("_score", "_mom") if c in combined.columns])
+        combined.drop(columns=[c for c in ("_eff",) if c in combined.columns])
         .sort_values("code")
         .reset_index(drop=True)
     )
@@ -374,17 +409,18 @@ def _load_real_pool(
     if price_model not in ("followers", "views", "mixed"):
         price_model = "mixed"
     overrides = {str(k).upper(): int(v) for k, v in (brief.get("price_overrides") or {}).items()}
-    quotes = simulate_prices(
-        subs=subs_map,
-        usual_views=usual_map,
-        model=price_model,
-        budget_inr=int(brief["budget_inr"]),
-        target_posts=8.0,
-        seed=42,
-        manager_overrides=overrides,
-    )
-    prices = {code: q.price_inr for code, q in quotes.items()}
-    labels = {code: q.price_label for code, q in quotes.items()}
+    candidates_path = str(DEFAULT_ARTIFACTS_DIR / "candidates.parquet")
+    ref_table = _reference_price_table(candidates_path, price_model)
+    prices: dict[str, int] = {}
+    labels: dict[str, str] = {}
+    for code in subs_map:
+        if code in overrides:
+            prices[code] = int(overrides[code])
+            labels[code] = "MANAGER"
+        else:
+            q = ref_table[code]
+            prices[code] = q.price_inr
+            labels[code] = q.price_label
     return cards, prices, labels, followers, profiles, audit_targets
 
 
@@ -572,6 +608,7 @@ def execute_campaign_plan(
         flags_by_code=flags_by_code,
         max_posts_default=max_posts,
         second_post_multiplier=second_mult,
+        exclude_unusual=has_real,
     )
 
     ledger = Ledger()
@@ -696,8 +733,13 @@ def execute_campaign_plan(
                 "n_hist": prof.n_hist,
                 "confidence_label": confidence_label(prof.spread, prof.n_hist),
                 "audit_status": (
-                    "Worth checking" if creator_flag_msgs or decision.action != "ok" else "No flags"
+                    "Worth checking"
+                    if creator_flag_msgs
+                    or decision.action
+                    in ("discounted_unusual", "excluded_unusual", "excluded_hard_rule")
+                    else "No flags"
                 ),
+                "is_rising_standout": is_rising_standout(prof),
                 "reasoning_aspects": aspects,
                 "reasoning_story": story,
                 "price_label": p_label,

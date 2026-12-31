@@ -79,6 +79,21 @@ def classify_tier(subs: float, q35: float, q75: float) -> str:
     return "Rising"
 
 
+def is_rising_standout(profile: CreatorProfile) -> bool:
+    """True when an active smaller/mid creator shows strong upward momentum & growth."""
+    g = profile.growth_4w if profile.growth_4w is not None else 0.0
+    m = profile.momentum if profile.momentum is not None else 1.0
+    p30 = profile.posts_30d if profile.posts_30d is not None else 0
+    return (
+        p30 >= 1
+        and profile.n_hist >= 8
+        and (
+            (profile.tier == "Rising" and (m >= 1.15 or g >= 0.08))
+            or (profile.subs < 150_000 and m >= 1.25 and g >= 0.10)
+        )
+    )
+
+
 def build_creator_reasoning(
     profile: CreatorProfile,
     posts: int,
@@ -261,6 +276,15 @@ def build_skipped_human_reason(
     vpr_1k = (p50_views / max(1.0, unit_price_inr)) * 1000.0
     if arbitration_action == "excluded_hard_rule":
         return f"Held back by a brand-safety rule ({arbitration_reason})."
+    if arbitration_action == "excluded_unusual":
+        cleaned = re.sub(
+            r"^Held out from primary plan \(worth checking\):\s*Worth checking:\s*",
+            "",
+            arbitration_reason,
+            flags=re.IGNORECASE,
+        )
+        cleaned = re.sub(r"\s*\(robust z=[^)]*\)", "", cleaned).rstrip(".")
+        return f"Held out from primary plan — worth checking: {cleaned}."
     if arbitration_action == "excluded_insufficient_history":
         return f"Only {profile.n_hist} recent uploads on file — too little history to trust."
     if unit_price_inr > budget_inr:
@@ -519,14 +543,42 @@ def answer_custom_question(
             m_str = f"{m:.2f}× momentum" if m is not None else "steady"
             p30 = item.get("posts_30d")
             p_str = f"{p30} posts/30d" if p30 is not None else "active"
+            rising_tag = " · ↗ Rising standout" if item.get("is_rising_standout") else ""
             lines.append(
-                f"• {item['creator_code']} ({item.get('topic', '')}): "
+                f"• {item['creator_code']} ({item.get('topic', '')}){rising_tag}: "
                 f"{item.get('engagement_rate', 0) * 100:.1f}% like rate · "
                 f"{g_str} · {m_str} · {p_str}."
             )
         if brief.get("goal") == "reach":
             lines.append(
                 "Tip: say 'focus on engagement' if you prefer higher like rates over total views."
+            )
+        return "\n".join(lines)
+
+    # 6b. Rising / upcoming creators winning on merit
+    if any(k in low for k in ("rising", "upcoming", "hidden gem", "breakout", "fast-growing")):
+        rising_items = [i for i in items if i.get("is_rising_standout")]
+        if not rising_items:
+            return (
+                "No rising-tier creator beat established mid/large creators on clean expected "
+                "reach per rupee for this budget. Every pick maximizes your brand's expected "
+                "reach with zero audit flags."
+            )
+        lines = [
+            f"{len(rising_items)} rising standout"
+            f"{'s' if len(rising_items) > 1 else ''} earned a spot strictly on expected "
+            "reach per rupee (no forced quota, zero audit flags):"
+        ]
+        for item in rising_items:
+            g = item.get("growth_4w")
+            g_str = f"{g * 100:+.1f}% 4w growth" if g is not None else "n/a growth"
+            m = item.get("momentum")
+            m_str = f"{m:.2f}× momentum" if m is not None else "steady"
+            lines.append(
+                f"• {item['creator_code']} ({item.get('topic', '')} · {item.get('format', '')}): "
+                f"{format_inr(item['unit_price_inr'])} SIMULATED · "
+                f"{m_str}, {g_str} · "
+                f"~{item.get('views_per_1k_inr', 0):,.0f} views/₹1,000."
             )
         return "\n".join(lines)
 

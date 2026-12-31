@@ -80,6 +80,7 @@ export interface PlanItem {
   n_hist?: number;
   confidence_label?: string;
   audit_status?: string;
+  is_rising_standout?: boolean;
   reasoning_aspects?: ReasoningAspects;
   reasoning_story?: string;
   price_label: ProvenanceBadge;

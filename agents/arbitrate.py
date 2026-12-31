@@ -42,6 +42,7 @@ LIMITED_HISTORY_P90_MULT = 1.15
 ArbitrationAction = Literal[
     "ok",
     "excluded_hard_rule",
+    "excluded_unusual",
     "discounted_unusual",
     "limited_history",
     "excluded_insufficient_history",
@@ -77,6 +78,7 @@ def arbitrate_candidates(
     trend_by_topic: dict[str, TopicTrendForecast] | None = None,
     topic_by_code: dict[str, str] | None = None,
     max_posts_default: int = DEFAULT_MAX_POSTS,
+    exclude_unusual: bool = False,
 ) -> dict[str, ArbitratedCreator]:
     """Apply the 4-tier arbitration order and Trend Scout bounded multiplier."""
     flags_map = flags_by_code or {}
@@ -106,14 +108,21 @@ def arbitrate_candidates(
             reason = f"Excluded by hard rule: {hard_flags[0].message}"
             is_policy = False
         elif unusual_flags:
-            action = "discounted_unusual"
-            max_posts = UNUSUAL_MAX_POSTS
-            discount = UNUSUAL_DISCOUNT_MULTIPLIER
-            reason = (
-                f"Policy choice: ×{UNUSUAL_DISCOUNT_MULTIPLIER:.2f} discount & max "
-                f"{UNUSUAL_MAX_POSTS} post ({unusual_flags[0].message})"
-            )
-            is_policy = True
+            if exclude_unusual:
+                action = "excluded_unusual"
+                max_posts = 0
+                discount = 1.0
+                reason = f"Held out from primary plan (worth checking): {unusual_flags[0].message}"
+                is_policy = True
+            else:
+                action = "discounted_unusual"
+                max_posts = UNUSUAL_MAX_POSTS
+                discount = UNUSUAL_DISCOUNT_MULTIPLIER
+                reason = (
+                    f"Policy choice: ×{UNUSUAL_DISCOUNT_MULTIPLIER:.2f} discount & max "
+                    f"{UNUSUAL_MAX_POSTS} post ({unusual_flags[0].message})"
+                )
+                is_policy = True
         elif card.n_hist < LIMITED_HISTORY_MIN:
             action = "excluded_insufficient_history"
             max_posts = 0
@@ -177,6 +186,7 @@ def run_arbitrated_plan(
     topic_by_code: dict[str, str] | None = None,
     max_posts_default: int = DEFAULT_MAX_POSTS,
     second_post_multiplier: float = SECOND_POST_MULTIPLIER,
+    exclude_unusual: bool = False,
 ) -> ArbitratedPlanResult:
     """Solve both raw (no auditor limits) and arbitrated plans and report price of caution."""
     cards = list(intel_cards)
@@ -211,6 +221,7 @@ def run_arbitrated_plan(
         trend_by_topic=trend_by_topic,
         topic_by_code=topic_by_code,
         max_posts_default=max_posts_default,
+        exclude_unusual=exclude_unusual,
     )
     arb_cands = [d.candidate for d in decisions.values()]
     arb_plan = optimise_plan(
@@ -222,6 +233,28 @@ def run_arbitrated_plan(
         forced_out=forced_out,
         second_post_multiplier=second_post_multiplier,
     )
+
+    # Clean-first fallback: only allow discounted flagged creators if clean pool is infeasible.
+    if exclude_unusual and isinstance(arb_plan, InfeasiblePlan):
+        decisions = arbitrate_candidates(
+            intel_cards=cards,
+            prices_by_code=prices_by_code,
+            flags_by_code=flags_by_code,
+            trend_by_topic=trend_by_topic,
+            topic_by_code=topic_by_code,
+            max_posts_default=max_posts_default,
+            exclude_unusual=False,
+        )
+        arb_cands = [d.candidate for d in decisions.values()]
+        arb_plan = optimise_plan(
+            arb_cands,
+            budget_inr=budget_inr,
+            goal=goal,
+            cap=cap,
+            forced_in=forced_in,
+            forced_out=forced_out,
+            second_post_multiplier=second_post_multiplier,
+        )
 
     caution_cost: float | None = None
     if isinstance(raw_plan, OptimisedPlan) and isinstance(arb_plan, OptimisedPlan):

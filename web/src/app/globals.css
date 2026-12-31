@@ -751,6 +751,20 @@ body {
   color: var(--amber-text);
 }
 
+.rising-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #065f46;
+  background: #d1fae5;
+  border: 1px solid #6ee7b7;
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+
 .creator-sub {
   font-size: 0.75rem;
   color: var(--muted);
