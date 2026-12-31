@@ -25,7 +25,35 @@ DEFAULT_GO_LIVE = "2019-04-22"
 DEFAULT_LLM_TIMEOUT_S = 8.0
 
 _CREATOR_CODE_RE = re.compile(r"\b(C-\d{2,4})\b", re.IGNORECASE)
-_AVOID_RE = re.compile(r"\b(?:avoid|exclude|ban|no)\s+([a-zA-Z][a-zA-Z0-9\s\-]{1,40})", re.I)
+_AVOID_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:avoid|exclude|ban|remove|drop|skip)\s+"
+    r"(?:any\s+|creators?\s+with\s+)?([a-zA-Z][a-zA-Z0-9\s\-]{1,40})",
+    re.I,
+)
+_QUESTION_STARTERS = (
+    "what ",
+    "which ",
+    "who ",
+    "how ",
+    "where ",
+    "when ",
+    "is ",
+    "are ",
+    "can ",
+    "do ",
+    "does ",
+    "did ",
+    "tell ",
+    "show ",
+    "compare ",
+    "explain ",
+    "why did",
+    "why is",
+    "why are",
+    "why was",
+    "why were",
+    "why c-",
+)
 
 TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
     "skincare": ("sunscreen", "spf", "skincare", "skin care", "acne", "serum", "moisturizer"),
@@ -161,24 +189,54 @@ def _normalise_code(raw: str) -> str:
 
 
 def route_message_keyword(message: str) -> ToolCall:
-    """Deterministic offline tool router matching natural manager pushback."""
+    """Deterministic offline tool router matching natural manager pushback & questions."""
     text = message.strip()
     lowered = text.lower()
 
-    if "approve" in lowered or "lock it in" in lowered or "sign off" in lowered:
+    if any(k in lowered for k in ("lock it in", "sign off")) or (
+        lowered.startswith("approve") or lowered == "approve this plan"
+    ):
         return ApproveTool()
 
-    code_match = _CREATOR_CODE_RE.search(text)
-    if code_match:
-        code = _normalise_code(code_match.group(1))
-        if any(k in lowered for k in ("why not", "force", "add ", "include", "put ", "what about")):
+    codes = [_normalise_code(m) for m in _CREATOR_CODE_RE.findall(text)]
+
+    # Comparison or specific creator info question stays in ExplainTool (never forces/mutates).
+    if len(codes) >= 2 and any(k in lowered for k in ("compare", " vs", "versus", "over ", "or ")):
+        return ExplainTool(question=text[:300])
+
+    # "Why not the biggest / most followed creator?" handled as an ExplainTool query.
+    if any(
+        k in lowered
+        for k in ("why not the biggest", "biggest creator", "most followed", "largest creator")
+    ):
+        return ExplainTool(question=text[:300])
+
+    if codes:
+        code = codes[0]
+        if any(k in lowered for k in ("why not", "force ", "add ", "include ", "put ")):
             return WhyNotTool(creator_code=code)
-        if any(k in lowered for k in ("exclude", "drop", "remove", "skip", "avoid")):
+        if any(k in lowered for k in ("exclude", "drop", "remove", "skip", "ban")):
             return AddExclusionTool(creator_code=code)
+        if (
+            lowered.startswith(_QUESTION_STARTERS)
+            or "?" in text
+            or any(
+                k in lowered
+                for k in ("niche", "format", "safe", "trust", "engagement", "growth", "momentum")
+            )
+        ):
+            return ExplainTool(question=text[:300])
+
+    # Informational questions MUST be answered rather than mutating the campaign brief!
+    is_question = "?" in text or lowered.startswith(_QUESTION_STARTERS) or "compare" in lowered
+    if is_question and not any(
+        k in lowered for k in ("set budget", "cut budget", "raise budget", "change budget")
+    ):
+        return ExplainTool(question=text[:300])
 
     if any(k in lowered for k in ("play safer", "safer", "conservative", "lower risk", "p25")):
         return SetGoalTool(goal="safer")
-    if any(k in lowered for k in ("engagement", "likes", "engage")):
+    if any(k in lowered for k in ("focus on engagement", "switch to engagement", "engagement")):
         return SetGoalTool(goal="engagement")
     if any(k in lowered for k in ("maximise reach", "maximize reach", "switch to reach", "reach")):
         if not parse_budget_inr(text).assumed:

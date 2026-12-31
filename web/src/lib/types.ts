@@ -43,12 +43,23 @@ export interface TopFactor {
   direction: "up" | "down";
 }
 
+export interface ReasoningAspects {
+  niche_and_format: string;
+  audience_and_usual: string;
+  momentum_and_growth: string;
+  engagement: string;
+  consistency_and_confidence: string;
+  value_and_cost: string;
+  trust_and_safety: string;
+}
+
 export interface PlanItem {
   creator_code: string;
   posts: number;
   unit_price_inr: number;
   spend_inr: number;
   recent_median_views: number;
+  usual_views?: number;
   expected_views: number;
   p10_views: number;
   p25_views: number;
@@ -56,6 +67,21 @@ export interface PlanItem {
   p90_views: number;
   followers: number;
   engagement_rate: number;
+  views_per_1k_inr?: number;
+  topic?: string;
+  topic_raw?: string;
+  format?: string;
+  tier?: string;
+  last_upload_date?: string;
+  growth_4w?: number | null;
+  momentum?: number | null;
+  spread?: number | null;
+  posts_30d?: number | null;
+  n_hist?: number;
+  confidence_label?: string;
+  audit_status?: string;
+  reasoning_aspects?: ReasoningAspects;
+  reasoning_story?: string;
   price_label: ProvenanceBadge;
   views_label: ProvenanceBadge;
   top_factors: TopFactor[];
@@ -67,6 +93,14 @@ export interface SkippedCreator {
   creator_code: string;
   unit_price_inr: number;
   recent_median_views: number;
+  p50_views?: number;
+  followers?: number;
+  topic?: string;
+  format?: string;
+  tier?: string;
+  views_per_1k_inr?: number;
+  affordable?: boolean;
+  highlight_tag?: string;
   reason: string;
   price_label: ProvenanceBadge;
 }
@@ -89,6 +123,7 @@ export interface PlanPayload {
   total_posts: number;
   items: PlanItem[];
   skipped_creators: SkippedCreator[];
+  closest_alternatives?: SkippedCreator[];
   method: string;
   model_version: string;
   is_test_fixture: boolean;
@@ -144,18 +179,23 @@ export interface PlanDiff {
 
 export interface PlanResponse {
   brief: CampaignBrief;
+  understood_summary?: string;
   infeasible: InfeasibleInfo | null;
   plan: PlanPayload | null;
   range: PlanRange | null;
   flags: AuditFlag[];
+  selected_flags?: AuditFlag[];
+  pool_flagged_count?: number;
   ledger: Record<string, LedgerEntry>;
   question: GoalQuestion | null;
   price_of_caution: {
     value: number;
     formatted: string;
     ledger_id: string;
+    is_nonzero?: boolean;
   } | null;
   explanation: string;
+  chat_reply?: string;
   firewall_ok: boolean;
   used_fallback: boolean;
 }
@@ -180,6 +220,7 @@ export interface ApprovalRecord {
 
 export interface FastForwardRow {
   creator_code: string;
+  topic?: string;
   planned_posts: number;
   observed_posts: number;
   forecast_views: number;
@@ -238,6 +279,16 @@ export interface LeakReportResponse {
   dataset: string;
   status?: string;
   all_automated_checks_passed: boolean | null;
+  checks?: Record<string, boolean>;
+  n_feature_rows?: number;
   note?: string;
-  known_unfixable_leaks: { id: string; severity: string; summary: string }[];
+  known_unfixable_leaks: { id: string; severity?: string; summary: string }[];
+}
+
+export interface ConversationMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  action?: string;
+  diff?: PlanDiff | null;
 }

@@ -1,15 +1,15 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import type {
   ApprovalRecord,
   CampaignBrief,
   ChatResponse,
+  ConversationMessage,
   FastForwardResponse,
   GoalMode,
   LeakReportResponse,
   LedgerEntry,
-  PlanDiff,
   PlanResponse,
   ProvenanceBadge,
   StandoutResponse,
@@ -17,12 +17,19 @@ import type {
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
-const STORAGE_KEY = "northstar.approvals.v1";
 
-const EXAMPLE_GOALS = [
-  "Promote our sunscreen to college students with ₹10 lakh",
-  "Launch campaign on a ₹6 lakh budget",
-  "Play safer with ₹10 lakh for skincare",
+const STARTER_PROMPTS = [
+  "We are launching a sunscreen for college students and have ₹10 lakh",
+  "Plan a ₹6 lakh skincare launch — play safer",
+  "Promote a beauty product with ₹8 lakh focused on engagement",
+];
+
+const FOLLOWUP_CHIPS = [
+  "What is their content niche?",
+  "Why not the biggest creator?",
+  "Are these creators safe?",
+  "Cut budget to ₹6 lakh",
+  "Play safer",
 ];
 
 function formatInr(value: number): string {
@@ -52,48 +59,50 @@ function Badge({ kind }: { kind: ProvenanceBadge }) {
   return <span className={cls}>{kind}</span>;
 }
 
+function storageKeyFor(modelVersion: string): string {
+  return `northstar.approvals.v2.${modelVersion}`;
+}
+
 export default function HomePage() {
-  const [sentence, setSentence] = useState(EXAMPLE_GOALS[0]);
+  const [goalInput, setGoalInput] = useState("");
   const [chatInput, setChatInput] = useState("");
   const [data, setData] = useState<PlanResponse | null>(null);
-  const [diff, setDiff] = useState<PlanDiff | null>(null);
-  const [lastAction, setLastAction] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [approval, setApproval] = useState<ApprovalRecord | null>(null);
-  const [fastForward, setFastForward] = useState<FastForwardResponse | null>(
-    null,
-  );
+  const [fastForward, setFastForward] = useState<FastForwardResponse | null>(null);
   const [standout, setStandout] = useState<StandoutResponse | null>(null);
   const [leakReport, setLeakReport] = useState<LeakReportResponse | null>(null);
+  const [activeModal, setActiveModal] = useState<
+    null | "receipt" | "fastforward" | "standout" | "leak"
+  >(null);
   const [receipt, setReceipt] = useState<LedgerEntry | null>(null);
   const [loading, setLoading] = useState(false);
+  const [modalLoading, setModalLoading] = useState(false);
   const [slowNotice, setSlowNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [savedCount, setSavedCount] = useState(0);
-
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const list = JSON.parse(raw) as ApprovalRecord[];
-        setSavedCount(list.length);
-        if (list.length > 0) setApproval(list[0]);
-      }
-    } catch {
-      // Ignore unavailable or invalid browser storage.
-    }
-  }, []);
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setReceipt(null);
+      if (e.key === "Escape") {
+        setActiveModal(null);
+        setReceipt(null);
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  useEffect(() => {
+    if (messages.length > 0) {
+      threadEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [messages]);
+
   async function withSlowNotice<T>(fn: () => Promise<T>): Promise<T> {
     setSlowNotice(false);
-    const timer = window.setTimeout(() => setSlowNotice(true), 4000);
+    const timer = window.setTimeout(() => setSlowNotice(true), 4500);
     try {
       return await fn();
     } finally {
@@ -102,16 +111,25 @@ export default function HomePage() {
     }
   }
 
-  async function requestPlan(payload: { sentence?: string; brief?: CampaignBrief }) {
+  async function submitBrief(sentence: string) {
+    const trimmed = sentence.trim();
+    if (!trimmed) {
+      setError("Describe your product, audience, and budget in a sentence.");
+      return;
+    }
     setLoading(true);
     setError(null);
+    setApproval(null);
+    setMessages([]);
+    setExpandedCards({});
     setFastForward(null);
+    setStandout(null);
     try {
       const res = await withSlowNotice(() =>
         fetch(`${API_BASE}/api/plan`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({ sentence: trimmed }),
         }),
       );
       if (!res.ok) {
@@ -120,8 +138,24 @@ export default function HomePage() {
       }
       const next = (await res.json()) as PlanResponse;
       setData(next);
-      setDiff(null);
-      setLastAction(null);
+      setGoalInput(trimmed);
+      // Restore approval only if it belongs to this exact artifact/model version.
+      if (next.plan?.model_version) {
+        try {
+          const raw = window.localStorage.getItem(storageKeyFor(next.plan.model_version));
+          if (raw) {
+            const list = JSON.parse(raw) as ApprovalRecord[];
+            const match = list.find(
+              (r) =>
+                r.brief?.budget_inr === next.brief.budget_inr &&
+                r.brief?.sentence === next.brief.sentence,
+            );
+            if (match) setApproval(match);
+          }
+        } catch {
+          // Ignore storage issues.
+        }
+      }
     } catch (err) {
       const raw =
         err instanceof Error ? err.message : "Could not reach the Northstar API";
@@ -133,33 +167,84 @@ export default function HomePage() {
     }
   }
 
-  async function sendChat(message: string) {
-    if (!data?.brief || !message.trim()) return;
+  async function sendMessage(text: string) {
+    const trimmed = text.trim();
+    if (!data?.brief || !trimmed) return;
+    const userMsg: ConversationMessage = {
+      id: `u-${Date.now()}`,
+      role: "user",
+      text: trimmed,
+    };
+    setMessages((prev) => [...prev, userMsg]);
+    setChatInput("");
     setLoading(true);
     setError(null);
-    setFastForward(null);
     try {
       const res = await withSlowNotice(() =>
         fetch(`${API_BASE}/api/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ brief: data.brief, message: message.trim() }),
+          body: JSON.stringify({ brief: data.brief, message: trimmed }),
         }),
       );
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        throw new Error(body?.detail || `Chat failed (${res.status})`);
+        throw new Error(body?.detail || `Request failed (${res.status})`);
       }
       const next = (await res.json()) as ChatResponse;
       setData({ ...next, brief: next.new_brief });
-      setDiff(next.diff);
-      setLastAction(next.action);
-      if (next.approval) {
-        saveApproval(next.approval);
-      }
-      setChatInput("");
+      if (next.approval) saveApproval(next.approval);
+      const replyText = next.chat_reply || next.explanation;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          text: replyText,
+          action: next.action,
+          diff: next.diff?.changed ? next.diff : null,
+        },
+      ]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Chat request failed.");
+      setError(err instanceof Error ? err.message : "Could not answer right now.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function chooseGoal(goal: GoalMode) {
+    if (!data?.brief) return;
+    const nextBrief: CampaignBrief = {
+      ...data.brief,
+      goal,
+      assumed: data.brief.assumed.filter((a) => a !== "goal"),
+    };
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await withSlowNotice(() =>
+        fetch(`${API_BASE}/api/plan`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ brief: nextBrief }),
+        }),
+      );
+      if (!res.ok) throw new Error(`API returned ${res.status}`);
+      const next = (await res.json()) as PlanResponse;
+      setData(next);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          text:
+            goal === "engagement"
+              ? "Updated the plan to prioritise audience response (expected likes) over raw reach."
+              : "Updated the plan to prioritise maximum expected reach (views).",
+        },
+      ]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update goal.");
     } finally {
       setLoading(false);
     }
@@ -168,13 +253,12 @@ export default function HomePage() {
   function saveApproval(record: ApprovalRecord) {
     setApproval(record);
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const key = storageKeyFor(record.model_version);
+      const raw = window.localStorage.getItem(key);
       const list = raw ? (JSON.parse(raw) as ApprovalRecord[]) : [];
-      const updated = [record, ...list].slice(0, 20);
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-      setSavedCount(updated.length);
+      window.localStorage.setItem(key, JSON.stringify([record, ...list].slice(0, 15)));
     } catch {
-      // Storage disabled.
+      // Ignore storage errors.
     }
   }
 
@@ -191,8 +275,7 @@ export default function HomePage() {
         }),
       );
       if (!res.ok) throw new Error(`Approval failed (${res.status})`);
-      const record = (await res.json()) as ApprovalRecord;
-      saveApproval(record);
+      saveApproval((await res.json()) as ApprovalRecord);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Approval failed.");
     } finally {
@@ -200,59 +283,65 @@ export default function HomePage() {
     }
   }
 
-  async function handleFastForward() {
+  async function openFastForward() {
     if (!data?.plan) return;
-    setLoading(true);
-    setError(null);
+    setActiveModal("fastforward");
+    setModalLoading(true);
     try {
-      const res = await withSlowNotice(() =>
-        fetch(`${API_BASE}/api/fastforward`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ plan: data.plan, brief: data.brief }),
-        }),
-      );
+      const res = await fetch(`${API_BASE}/api/fastforward`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan: data.plan, brief: data.brief }),
+      });
       if (!res.ok) throw new Error(`Fast-forward failed (${res.status})`);
       setFastForward((await res.json()) as FastForwardResponse);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Fast-forward failed.");
     } finally {
-      setLoading(false);
+      setModalLoading(false);
     }
   }
 
-  async function handleStandout() {
+  async function openStandout() {
     if (!data?.brief) return;
-    setLoading(true);
-    setError(null);
+    setActiveModal("standout");
+    setModalLoading(true);
     try {
-      const res = await withSlowNotice(() =>
-        fetch(`${API_BASE}/api/standout`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ brief: data.brief, n_worlds: 300 }),
-        }),
-      );
+      const res = await fetch(`${API_BASE}/api/standout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief: data.brief, n_worlds: 300 }),
+      });
       if (!res.ok) throw new Error(`Stress-test failed (${res.status})`);
       setStandout((await res.json()) as StandoutResponse);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Stress-test failed.");
     } finally {
-      setLoading(false);
+      setModalLoading(false);
     }
   }
 
-  async function handleLeakAudit() {
-    setLoading(true);
-    setError(null);
+  async function openLeakAudit() {
+    setActiveModal("leak");
+    setModalLoading(true);
     try {
-      const res = await withSlowNotice(() => fetch(`${API_BASE}/api/leak-report`));
+      const res = await fetch(`${API_BASE}/api/leak-report`);
       if (!res.ok) throw new Error(`Leak report failed (${res.status})`);
       setLeakReport((await res.json()) as LeakReportResponse);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load leak report.");
     } finally {
-      setLoading(false);
+      setModalLoading(false);
+    }
+  }
+
+  function openReceipt(key: string) {
+    const hit = data?.ledger
+      ? Object.values(data.ledger).find((entry) => entry.key === key)
+      : undefined;
+    if (hit) {
+      setReceipt(hit);
+      setActiveModal("receipt");
     }
   }
 
@@ -268,747 +357,650 @@ export default function HomePage() {
     URL.revokeObjectURL(url);
   }
 
-  function openLedgerReceipt(
-    key: string,
-    fallback?: { label: string; formatted: string; badge: ProvenanceBadge; source: string; value: number },
-  ) {
-    if (data?.ledger) {
-      const hit = Object.values(data.ledger).find((entry) => entry.key === key);
-      if (hit) {
-        setReceipt(hit);
-        return;
-      }
-    }
-    if (fallback) {
-      setReceipt({ id: "inline", key, ...fallback });
-    }
+  function resetToStart() {
+    setData(null);
+    setMessages([]);
+    setApproval(null);
+    setError(null);
+    setChatInput("");
+    setGoalInput("");
   }
 
-  function updateGoal(goal: GoalMode) {
-    if (!data?.brief) return;
-    void requestPlan({
-      brief: {
-        ...data.brief,
-        goal,
-        assumed: data.brief.assumed.filter((a) => a !== "goal"),
-      },
-    });
-  }
-
-  function handleGoalSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!sentence.trim()) {
-      setError("Enter a short sentence describing your campaign goal and budget.");
-      return;
-    }
-    void requestPlan({ sentence: sentence.trim() });
-  }
-
-  const rangeMax = data?.range ? Math.max(data.range.p90 * 1.15, 1) : 1;
+  const rangeMax = data?.range ? Math.max(data.range.p90 * 1.12, 1) : 1;
   const p10Pct = data?.range ? (data.range.p10 / rangeMax) * 100 : 0;
   const p50Pct = data?.range ? (data.range.p50 / rangeMax) * 100 : 0;
   const p90Pct = data?.range ? (data.range.p90 / rangeMax) * 100 : 0;
 
+  const alternatives = data?.plan?.closest_alternatives || [];
+  const altCodes = new Set(alternatives.map((a) => a.creator_code));
+  const otherSkipped = (data?.plan?.skipped_creators || []).filter(
+    (s) => !altCodes.has(s.creator_code),
+  );
+
   return (
-    <div className="page-shell">
+    <div className="app-shell">
       <header className="topbar">
         <div className="container topbar-inner">
           <div className="brand">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/northstar-logo.png" alt="Northstar" className="brand-logo" />
           </div>
-          <div className="topbar-meta">
-            <span className="phase-pill">Phase 8 · Co-pilot</span>
-            {savedCount > 0 && (
-              <span className="muted">{savedCount} saved approval(s)</span>
-            )}
-          </div>
+          <span className="topbar-note">Prices simulated · Data ends 2019</span>
         </div>
       </header>
 
-      <div className="fixture-banner" role="note">
-        <div className="container">
-          <strong>Disclosure:</strong>{" "}
-          {data?.plan?.fixture_notice ||
-            "Prices are SIMULATED. Click any badged figure to inspect its source receipt."}
-        </div>
-      </div>
-
       <main className="main">
         <div className="container">
-          <section className="hero">
-            <h1>Turn one sentence into an auditable creator plan.</h1>
-            <p>
-              Others tell you whom to pick; Northstar shows what you give up, how
-              sure we are, and how the plan can break.
-            </p>
-          </section>
+          {!data ? (
+            <section className="welcome-wrap" aria-label="Start campaign brief">
+              <h1 className="welcome-title">
+                Tell me what you&apos;re launching and your budget.
+              </h1>
+              <p className="welcome-sub">
+                One sentence, zero filters. Northstar analyses past creator
+                performance, picks the right mix, explains every choice in plain
+                English, and adapts when you push back.
+              </p>
 
-          <section className="card" aria-label="Campaign brief">
-            <form className="goal-form" onSubmit={handleGoalSubmit}>
-              <label htmlFor="goal-input" className="goal-label">
-                Describe your campaign goal and budget
-              </label>
-              <div className="goal-row">
+              <form
+                className="composer-card"
+                onSubmit={(e: FormEvent) => {
+                  e.preventDefault();
+                  void submitBrief(goalInput || STARTER_PROMPTS[0]);
+                }}
+              >
                 <input
                   id="goal-input"
                   type="text"
-                  className="goal-input"
-                  value={sentence}
-                  onChange={(e) => setSentence(e.target.value)}
-                  placeholder="Promote our sunscreen to college students with ₹10 lakh"
+                  className="composer-input"
+                  aria-label="Campaign goal and budget"
+                  value={goalInput}
+                  onChange={(e) => setGoalInput(e.target.value)}
+                  placeholder="We are launching a sunscreen for college students and have ₹10 lakh"
                   maxLength={500}
+                  autoFocus
                 />
                 <button type="submit" className="btn btn-primary" disabled={loading}>
-                  {loading ? "Solving…" : "Build plan"}
+                  {loading ? "Planning…" : "Build plan"}
                 </button>
-              </div>
-              <div className="examples">
-                <span>Try:</span>
-                {EXAMPLE_GOALS.map((ex) => (
-                  <button
-                    key={ex}
-                    type="button"
-                    className="chip"
-                    onClick={() => setSentence(ex)}
-                  >
-                    {ex}
-                  </button>
-                ))}
-              </div>
-            </form>
+              </form>
 
-            {data?.brief && (
-              <div className="assumptions-bar" aria-label="Editable assumptions">
-                <span className="assumptions-label">Assumptions:</span>
-                {(["reach", "safer", "engagement"] as GoalMode[]).map((g) => (
+              <div className="starter-row">
+                {STARTER_PROMPTS.map((prompt) => (
                   <button
-                    key={g}
+                    key={prompt}
                     type="button"
-                    className={`chip ${data.brief.goal === g ? "chip-active" : ""}`}
-                    onClick={() => updateGoal(g)}
+                    className="starter-btn"
+                    onClick={() => void submitBrief(prompt)}
                     disabled={loading}
                   >
-                    Goal: {g === "safer" ? "Play safer (P25)" : g}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="chip"
-                  onClick={() =>
-                    void requestPlan({
-                      brief: {
-                        ...data.brief,
-                        rules: {
-                          ...data.brief.rules,
-                          max_share_per_creator:
-                            data.brief.rules.max_share_per_creator === 0.4 ? 0.6 : 0.4,
-                        },
-                      },
-                    })
-                  }
-                  disabled={loading}
-                >
-                  Cap: {Math.round(data.brief.rules.max_share_per_creator * 100)}%
-                </button>
-                <span className="chip">Budget: {formatInr(data.brief.budget_inr)}</span>
-                <span className="chip">
-                  Go-live: {data.brief.go_live}
-                </span>
-              </div>
-            )}
-
-            {slowNotice && (
-              <div className="alert alert-warn" role="status">
-                Server is waking up (free hosts sleep when idle). Hold tight…
-              </div>
-            )}
-            {error && (
-              <div className="alert alert-error" role="alert">
-                {error}
-              </div>
-            )}
-          </section>
-
-          {data?.question && (
-            <section className="question-card" aria-label="Clarifying question">
-              <div>
-                <strong>One question that changes the plan:</strong>{" "}
-                {data.question.prompt}{" "}
-                <span className="muted">({data.question.policy_note})</span>
-              </div>
-              <div className="question-actions">
-                {data.question.options.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className={`btn btn-sm ${
-                      data.brief.goal === opt.value ? "btn-primary" : "btn-secondary"
-                    }`}
-                    onClick={() => updateGoal(opt.value)}
-                    disabled={loading}
-                  >
-                    {opt.label}
+                    {prompt}
                   </button>
                 ))}
               </div>
+
+              {slowNotice && (
+                <div className="alert alert-warn" role="status">
+                  Server is waking up. Hang tight for a moment…
+                </div>
+              )}
+              {error && (
+                <div className="alert alert-error" role="alert">
+                  {error}
+                </div>
+              )}
             </section>
-          )}
-
-          {data?.infeasible && (
-            <div className="alert alert-error" role="alert">
-              <strong>No feasible plan:</strong> {data.infeasible.reason}{" "}
-              <span>
-                Conflicting rule: <code>{data.infeasible.conflicting_rule}</code>.{" "}
-                {data.infeasible.suggestion}
-              </span>
-            </div>
-          )}
-
-          {!data && !loading && (
-            <div className="alert alert-info">
-              Enter a campaign sentence above and click <strong>Build plan</strong> to
-              run the PuLP optimiser, Monte Carlo range simulation, and audit checks.
-            </div>
-          )}
-
-          {data?.plan && (
-            <div className="workspace-grid">
-              <div>
-                <div className="section-header">
-                  <h2>Recommended plan</h2>
-                  <span className="muted">
-                    Click any figure for its source receipt · Solver: {data.plan.method}
-                  </span>
+          ) : (
+            <>
+              {/* Quiet brief readout — NO filter bar */}
+              <div className="understood-bar">
+                <div>
+                  <span className="understood-label">Understood:</span>
+                  {data.understood_summary ||
+                    `${data.brief.product} for ${data.brief.audience} · ${formatInr(data.brief.budget_inr)}`}
                 </div>
+                <button type="button" className="link-btn" onClick={resetToStart}>
+                  Start new brief
+                </button>
+              </div>
 
-                <div className="summary-grid">
-                  <div className="stat-card">
-                    <div className="stat-label">
-                      <span>Budget</span>
-                      <Badge kind="MANAGER" />
-                    </div>
-                    <div className="stat-value">
-                      <button
-                        type="button"
-                        className="receipt-btn"
-                        onClick={() => openLedgerReceipt("budget_inr")}
-                      >
-                        {formatInr(data.brief.budget_inr)}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="stat-card">
-                    <div className="stat-label">
-                      <span>Planned spend</span>
-                      <Badge kind="SIMULATED" />
-                    </div>
-                    <div className="stat-value">
-                      <button
-                        type="button"
-                        className="receipt-btn"
-                        onClick={() => openLedgerReceipt("total_spend")}
-                      >
-                        {formatInr(data.plan.total_spend_inr)}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="stat-card">
-                    <div className="stat-label">
-                      <span>Expected views</span>
-                      <Badge kind={data.plan.is_test_fixture ? "DATA" : "MODEL"} />
-                    </div>
-                    <div className="stat-value">
-                      <button
-                        type="button"
-                        className="receipt-btn"
-                        onClick={() => openLedgerReceipt("expected_views")}
-                      >
-                        {formatCompact(data.plan.total_expected_views)}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="stat-card">
-                    <div className="stat-label">
-                      <span>Total posts</span>
-                      <Badge kind="MODEL" />
-                    </div>
-                    <div className="stat-value">
-                      <button
-                        type="button"
-                        className="receipt-btn"
-                        onClick={() => openLedgerReceipt("total_posts")}
-                      >
-                        {data.plan.total_posts}
-                      </button>
-                    </div>
-                  </div>
+              {slowNotice && (
+                <div className="alert alert-warn" role="status">
+                  Updating your plan…
                 </div>
+              )}
+              {error && (
+                <div className="alert alert-error" role="alert">
+                  {error}
+                </div>
+              )}
 
-                {data.range && (
-                  <div className="range-box" aria-label="Plan view range">
-                    <div className="section-header" style={{ marginBottom: 0 }}>
-                      <strong style={{ fontSize: "0.9rem", color: "var(--navy)" }}>
-                        Expected outcome range ({data.range.plain_label})
-                      </strong>
-                      <span className="muted">
-                        Correlated Monte Carlo ({data.range.n_draws} draws, ρ=
-                        {data.range.rho.toFixed(2)})
-                      </span>
-                    </div>
-                    <div className="range-track" aria-hidden="true">
-                      <div
-                        className="range-fill"
-                        style={{
-                          left: `${p10Pct}%`,
-                          width: `${Math.max(2, p90Pct - p10Pct)}%`,
-                        }}
-                      />
-                      <div className="range-dot" style={{ left: `${p50Pct}%` }} />
-                    </div>
-                    <div className="range-labels">
-                      <button
-                        type="button"
-                        className="receipt-btn"
-                        onClick={() => openLedgerReceipt("range_p10")}
-                      >
-                        Low: {formatCompact(data.range.p10)}
-                      </button>
-                      <button
-                        type="button"
-                        className="receipt-btn"
-                        onClick={() => openLedgerReceipt("expected_views")}
-                      >
-                        <strong>Median: {formatCompact(data.range.p50)}</strong>
-                      </button>
-                      <button
-                        type="button"
-                        className="receipt-btn"
-                        onClick={() => openLedgerReceipt("range_p90")}
-                      >
-                        High: {formatCompact(data.range.p90)}
-                      </button>
-                    </div>
+              {/* Single optional clarifying question (only when >= 5% difference) */}
+              {data.question && (
+                <section className="question-card" aria-label="Clarifying question">
+                  <div>
+                    <div className="question-text">{data.question.prompt}</div>
+                    <div className="question-sub">{data.question.policy_note}</div>
                   </div>
-                )}
+                  <div className="btn-row">
+                    {data.question.options.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`btn btn-sm ${
+                          data.brief.goal === opt.value ? "btn-primary" : "btn-ghost"
+                        }`}
+                        onClick={() => void chooseGoal(opt.value)}
+                        disabled={loading}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
 
-                <div className="cards-grid">
-                  {data.plan.items.map((item) => (
-                    <article key={item.creator_code} className="creator-card">
-                      <div className="creator-head">
-                        <span className="creator-code">{item.creator_code}</span>
-                        <span className="posts-pill">
-                          {item.posts} {item.posts === 1 ? "post" : "posts"}
-                        </span>
-                      </div>
-                      <div className="metric-row">
-                        <span className="metric-label">Spend</span>
-                        <button
-                          type="button"
-                          className="receipt-btn metric-value"
-                          onClick={() => openLedgerReceipt(`spend_${item.creator_code}`)}
-                        >
-                          {formatInr(item.spend_inr)}
-                          <Badge kind={item.price_label} />
-                        </button>
-                      </div>
-                      <div className="metric-row">
-                        <span className="metric-label">Expected views</span>
-                        <button
-                          type="button"
-                          className="receipt-btn metric-value"
-                          onClick={() => openLedgerReceipt(`views_${item.creator_code}`)}
-                        >
-                          {formatCompact(item.expected_views)}
-                          <Badge kind={item.views_label} />
-                        </button>
-                      </div>
-                      <div className="metric-row">
-                        <span className="metric-label">Engagement rate</span>
-                        <span className="metric-value">
-                          {(item.engagement_rate * 100).toFixed(1)}%
-                        </span>
-                      </div>
-                      {item.top_factors.length > 0 && (
-                        <div className="factor-row">
-                          {item.top_factors.map((f) => (
-                            <span key={f.feature} className="factor-chip">
-                              {f.direction === "up" ? "↑" : "↓"} {f.label}
-                            </span>
-                          ))}
+              {data.infeasible && (
+                <div className="alert alert-error" role="alert">
+                  <strong>No feasible plan:</strong> {data.infeasible.reason}{" "}
+                  {data.infeasible.suggestion}
+                </div>
+              )}
+
+              {data.plan && (
+                <>
+                  {/* Headline plan summary — ONE consistent expected reach figure */}
+                  <section className="card plan-hero" aria-label="Recommended plan summary">
+                    <div className="plan-kpis">
+                      <div>
+                        <div className="kpi-label">
+                          <span>Expected reach</span>
+                          <Badge kind={data.plan.is_test_fixture ? "DATA" : "MODEL"} />
                         </div>
-                      )}
-                    </article>
-                  ))}
-                </div>
-
-                {data.plan.skipped_creators.length > 0 && (
-                  <div style={{ marginTop: 20 }}>
-                    <div className="section-header">
-                      <h2>Not selected ({data.plan.skipped_creators.length})</h2>
+                        <button
+                          type="button"
+                          className="receipt-btn kpi-value"
+                          onClick={() => openReceipt("expected_views")}
+                        >
+                          {formatCompact(data.range?.p50 ?? data.plan.total_expected_views)}
+                        </button>
+                      </div>
+                      <div>
+                        <div className="kpi-label">
+                          <span>Total spend</span>
+                          <Badge kind="SIMULATED" />
+                        </div>
+                        <button
+                          type="button"
+                          className="receipt-btn kpi-value"
+                          onClick={() => openReceipt("total_spend")}
+                        >
+                          {formatInr(data.plan.total_spend_inr)}
+                        </button>
+                      </div>
+                      <div>
+                        <div className="kpi-label">
+                          <span>Lineup</span>
+                          <Badge kind="MODEL" />
+                        </div>
+                        <button
+                          type="button"
+                          className="receipt-btn kpi-value"
+                          onClick={() => openReceipt("total_posts")}
+                        >
+                          {data.plan.items.length} creators · {data.plan.total_posts} posts
+                        </button>
+                      </div>
                     </div>
-                    <div className="skipped-list">
-                      {data.plan.skipped_creators.map((row) => (
-                        <div key={row.creator_code} className="skipped-item">
-                          <div>
-                            <strong>{row.creator_code}</strong> ·{" "}
-                            {formatInr(row.unit_price_inr)}{" "}
-                            <Badge kind={row.price_label} />
-                            <div className="muted">{row.reason}</div>
-                          </div>
+
+                    {data.range && (
+                      <div className="range-section">
+                        <div className="range-head">
+                          <span>
+                            Likely outcome range (<strong>{data.range.plain_label}</strong>)
+                          </span>
+                          <span className="muted">Click any figure for its source</span>
+                        </div>
+                        <div className="range-track" aria-hidden="true">
+                          <div
+                            className="range-fill"
+                            style={{
+                              left: `${p10Pct}%`,
+                              width: `${Math.max(3, p90Pct - p10Pct)}%`,
+                            }}
+                          />
+                          <div className="range-dot" style={{ left: `${p50Pct}%` }} />
+                        </div>
+                        <div className="range-ticks">
                           <button
                             type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => void sendChat(`Why not ${row.creator_code}?`)}
-                            disabled={loading}
+                            className="receipt-btn"
+                            onClick={() => openReceipt("range_p10")}
                           >
-                            Why not {row.creator_code}?
+                            Low: {formatCompact(data.range.p10)}
+                          </button>
+                          <button
+                            type="button"
+                            className="receipt-btn"
+                            onClick={() => openReceipt("expected_views")}
+                          >
+                            Median: {formatCompact(data.range.p50)}
+                          </button>
+                          <button
+                            type="button"
+                            className="receipt-btn"
+                            onClick={() => openReceipt("range_p90")}
+                          >
+                            High: {formatCompact(data.range.p90)}
                           </button>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="card" style={{ marginTop: 18 }}>
-                  <div className="approve-bar">
-                    <div>
-                      <strong>Approve or fast-forward</strong>
-                      <div className="muted">
-                        Saved in browser storage with deterministic SHA-256 hash.
                       </div>
-                    </div>
-                    <div className="question-actions">
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => void handleStandout()}
-                        disabled={loading}
-                      >
-                        Stress-test (300 worlds)
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => void handleLeakAudit()}
-                        disabled={loading}
-                      >
-                        Leak audit
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => void handleFastForward()}
-                        disabled={loading}
-                      >
-                        Fast-forward
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-approve btn-sm"
-                        onClick={() => void handleApprove()}
-                        disabled={loading}
-                      >
-                        Approve plan
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                    )}
 
-                {standout && (
-                  <div className="card" style={{ marginTop: 14 }} aria-label="Stress test results">
-                    <h3 className="panel-title">
-                      How the plan holds up ({standout.stability?.n_worlds ?? 0} worlds)
-                    </h3>
-                    {standout.stability && (
-                      <div className="muted" style={{ marginBottom: 10 }}>
-                        {standout.stability.creators.slice(0, 5).map((row) => (
-                          <div key={row.creator_code}>
-                            <strong>{row.creator_code}:</strong> {row.summary}{" "}
-                            <Badge kind={standout.stability!.price_label} />
+                    <p className="plan-note">{data.explanation}</p>
+
+                    {data.price_of_caution?.is_nonzero && (
+                      <div className="caution-note">
+                        <strong>Price of caution:</strong> Safety rules trimmed{" "}
+                        {data.price_of_caution.formatted} expected views in exchange for
+                        more trustworthy creator picks.
+                      </div>
+                    )}
+                  </section>
+
+                  {/* Recommended creators — calm, plain-English stories */}
+                  <section className="section" aria-label="Recommended creators">
+                    <div className="section-head">
+                      <h2>Recommended creators</h2>
+                      <span className="muted">
+                        Balanced across large, mid-tier &amp; rising creators
+                      </span>
+                    </div>
+
+                    <div className="pick-list">
+                      {data.plan.items.map((item) => {
+                        const isOpen = Boolean(expandedCards[item.creator_code]);
+                        const postMult = item.posts >= 2 ? 1.8 : 1.0;
+                        const lowR = Math.round(item.p10_views * postMult);
+                        const highR = Math.round(item.p90_views * postMult);
+                        const aspects = item.reasoning_aspects;
+
+                        return (
+                          <article key={item.creator_code} className="pick-card">
+                            <div className="pick-top">
+                              <div className="pick-identity">
+                                <span className="pick-code">{item.creator_code}</span>
+                                <span className="pick-niche">
+                                  {item.topic || "General"}
+                                  {item.format && item.format !== "Mixed format"
+                                    ? ` · ${item.format}`
+                                    : ""}
+                                </span>
+                                {item.tier && <span className="pill">{item.tier}</span>}
+                                <span className="pill pill-navy">
+                                  {item.posts} {item.posts === 1 ? "post" : "posts"}
+                                </span>
+                              </div>
+                              <div className="pick-cost">
+                                <button
+                                  type="button"
+                                  className="receipt-btn pick-spend"
+                                  onClick={() => openReceipt(`spend_${item.creator_code}`)}
+                                >
+                                  {formatInr(item.spend_inr)}
+                                  <Badge kind={item.price_label} />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="pick-range-line">
+                              <button
+                                type="button"
+                                className="receipt-btn"
+                                onClick={() => openReceipt(`views_${item.creator_code}`)}
+                              >
+                                <strong>
+                                  {formatCompact(lowR)} – {formatCompact(highR)} views
+                                </strong>
+                                <span className="muted">(8 times in 10)</span>
+                                <Badge kind={item.views_label} />
+                              </button>
+                              {item.confidence_label && (
+                                <span className="pill">{item.confidence_label}</span>
+                              )}
+                              <span
+                                className={`pill ${
+                                  item.audit_status === "Worth checking"
+                                    ? "pill-warn"
+                                    : "pill-ok"
+                                }`}
+                              >
+                                {item.audit_status || "No flags"}
+                              </span>
+                            </div>
+
+                            <p className="pick-story">
+                              {item.reasoning_story || item.arbitration_reason}
+                            </p>
+
+                            <button
+                              type="button"
+                              className="link-btn"
+                              onClick={() =>
+                                setExpandedCards((prev) => ({
+                                  ...prev,
+                                  [item.creator_code]: !prev[item.creator_code],
+                                }))
+                              }
+                            >
+                              {isOpen ? "Hide details ▴" : "See numbers & source ▾"}
+                            </button>
+
+                            {isOpen && aspects && (
+                              <div className="details-grid">
+                                <div className="detail-item">
+                                  <strong>Niche &amp; format</strong>
+                                  {aspects.niche_and_format}
+                                </div>
+                                <div className="detail-item">
+                                  <strong>Audience &amp; usual views</strong>
+                                  {aspects.audience_and_usual}
+                                </div>
+                                <div className="detail-item">
+                                  <strong>Momentum &amp; growth</strong>
+                                  {aspects.momentum_and_growth}
+                                </div>
+                                <div className="detail-item">
+                                  <strong>Engagement</strong>
+                                  {aspects.engagement}
+                                </div>
+                                <div className="detail-item">
+                                  <strong>Consistency &amp; range</strong>
+                                  {aspects.consistency_and_confidence}
+                                </div>
+                                <div className="detail-item">
+                                  <strong>Value for money</strong>
+                                  {aspects.value_and_cost}
+                                </div>
+                                <div className="detail-item">
+                                  <strong>Safety &amp; trust check</strong>
+                                  {aspects.trust_and_safety}
+                                </div>
+                                {item.top_factors.length > 0 && (
+                                  <div className="detail-item">
+                                    <strong>Top model drivers</strong>
+                                    {item.top_factors
+                                      .map(
+                                        (f) =>
+                                          `${f.direction === "up" ? "↑" : "↓"} ${f.label}`,
+                                      )
+                                      .join(" · ")}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  {/* Top 3 closest alternatives only — no 27-row dump */}
+                  {alternatives.length > 0 && (
+                    <section className="section" aria-label="Closest alternatives">
+                      <div className="section-head">
+                        <h2>Not picked (top alternatives)</h2>
+                        {(data.pool_flagged_count ?? 0) > 0 && (
+                          <span className="muted">
+                            {data.pool_flagged_count} other candidates flagged as
+                            &ldquo;worth checking&rdquo;
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="alt-list">
+                        {alternatives.map((alt) => (
+                          <div key={alt.creator_code} className="alt-card">
+                            <div style={{ flex: "1 1 360px" }}>
+                              <div className="pick-identity">
+                                <strong>{alt.creator_code}</strong>
+                                {alt.topic && (
+                                  <span className="pick-niche">
+                                    {alt.topic}
+                                    {alt.format && alt.format !== "Mixed format"
+                                      ? ` · ${alt.format}`
+                                      : ""}
+                                  </span>
+                                )}
+                                {alt.highlight_tag && (
+                                  <span className="pill">{alt.highlight_tag}</span>
+                                )}
+                                <span className="muted">
+                                  {formatInr(alt.unit_price_inr)}{" "}
+                                  <Badge kind={alt.price_label} />
+                                </span>
+                              </div>
+                              <div className="alt-reason">{alt.reason}</div>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() =>
+                                void sendMessage(`Why not ${alt.creator_code}?`)
+                              }
+                              disabled={loading}
+                            >
+                              Ask why not
+                            </button>
                           </div>
                         ))}
                       </div>
-                    )}
-                    {standout.flip_points.length > 0 && (
-                      <div style={{ marginBottom: 10 }}>
-                        <strong style={{ fontSize: "0.86rem", color: "var(--navy)" }}>
-                          Flip points
-                        </strong>
-                        {standout.flip_points.map((fp) => (
-                          <div key={fp.creator_code} className="muted">
-                            {fp.summary}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {standout.tripwires.length > 0 && (
-                      <div>
-                        <strong style={{ fontSize: "0.86rem", color: "var(--navy)" }}>
-                          Tripwires
-                        </strong>
-                        {standout.tripwires.map((tw) => (
-                          <div key={tw.creator_code} className="muted">
-                            {tw.rule}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
 
-                {leakReport && (
-                  <div className="card" style={{ marginTop: 14 }} aria-label="Leak audit panel">
-                    <div className="section-header" style={{ marginBottom: 6 }}>
-                      <h3 className="panel-title" style={{ margin: 0 }}>
-                        Leak audit panel
-                      </h3>
-                      <Badge
-                        kind={
-                          leakReport.all_automated_checks_passed === true ? "DATA" : "SIMULATED"
-                        }
-                      />
-                    </div>
-                    {leakReport.note && (
-                      <p className="muted" style={{ margin: "0 0 8px" }}>
-                        {leakReport.note}
-                      </p>
-                    )}
-                    <div className="muted">
-                      <strong>Known unfixable leaks:</strong>
-                      <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-                        {leakReport.known_unfixable_leaks.map((leak) => (
-                          <li key={leak.id}>{leak.summary}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-                )}
-
-                {fastForward && (
-                  <div className="alert alert-info" role="region" aria-label="Fast-forward results">
-                    <strong>Fast-forward check</strong> —{" "}
-                    <em>{fastForward.disclaimer}</em>
-                    {fastForward.note && <div style={{ marginTop: 6 }}>{fastForward.note}</div>}
-                    {fastForward.rows.length > 0 && (
-                      <table className="diff-table">
-                        <thead>
-                          <tr>
-                            <th>Creator</th>
-                            <th>Forecast</th>
-                            <th>Actual</th>
-                            <th>Status</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {fastForward.rows.map((r) => (
-                            <tr key={r.creator_code}>
-                              <td>{r.creator_code}</td>
-                              <td>{formatCompact(r.forecast_views)}</td>
-                              <td>{formatCompact(r.actual_views)}</td>
-                              <td>{r.miss ? "Miss" : "In range"}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                )}
-
-                {approval && (
-                  <div className="alert alert-success" role="region" aria-label="Approval record">
-                    <div className="approve-bar">
-                      <div>
-                        <strong>Saved approval: {approval.approval_id}</strong>
-                        <div className="mono">SHA-256: {approval.plan_hash}</div>
-                        <div className="muted">
-                          {approval.model_version} · {approval.approved_at}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => downloadRecord(approval)}
-                      >
-                        Download JSON
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <aside className="side-stack" aria-label="Reasoning and pushback">
-                <div className="card">
-                  <h3 className="panel-title">Summary (ledger-verified)</h3>
-                  <p className="explanation-text">{data.explanation}</p>
-                  <span className="firewall-tag">
-                    {data.firewall_ok
-                      ? "Number firewall: verified"
-                      : "Number firewall: fallback template"}
-                  </span>
-                </div>
-
-                {data.price_of_caution && (
-                  <div className="card">
-                    <h3 className="panel-title">Price of caution</h3>
-                    <button
-                      type="button"
-                      className="receipt-btn"
-                      onClick={() => openLedgerReceipt("price_of_caution")}
-                    >
-                      <strong style={{ fontSize: "1.2rem", color: "var(--navy)" }}>
-                        {data.price_of_caution.formatted} views
-                      </strong>
-                      <Badge kind="MODEL" />
-                    </button>
-                    <p className="muted" style={{ margin: "6px 0 0" }}>
-                      Exact difference between the un-arbitrated solve and the
-                      safety-arbitrated solve.
-                    </p>
-                  </div>
-                )}
-
-                {data.plan.why_not && (
-                  <div className="card">
-                    <h3 className="panel-title">
-                      What you give up ({data.plan.why_not.creator_code})
-                    </h3>
-                    {data.plan.why_not.feasible ? (
-                      <>
-                        <p className="explanation-text">
-                          Forcing <strong>{data.plan.why_not.creator_code}</strong> in
-                          loses{" "}
-                          <strong>
-                            {formatCompact(data.plan.why_not.value_lost || 0)} views
-                          </strong>
-                          .
-                        </p>
-                        {data.plan.why_not.allocation_diff && (
-                          <table className="diff-table">
+                      {otherSkipped.length > 0 && (
+                        <details className="disclosure-details">
+                          <summary>
+                            Show {otherSkipped.length} other candidates considered
+                          </summary>
+                          <table className="compact-table">
                             <thead>
                               <tr>
                                 <th>Creator</th>
-                                <th>Before</th>
-                                <th>Forced</th>
+                                <th>Niche</th>
+                                <th>Fee</th>
+                                <th>Why skipped</th>
                               </tr>
                             </thead>
                             <tbody>
-                              {Object.entries(data.plan.why_not.allocation_diff).map(
-                                ([code, d]) => (
-                                  <tr key={code}>
-                                    <td>{code}</td>
-                                    <td>{d.before}</td>
-                                    <td>{d.after}</td>
-                                  </tr>
-                                ),
-                              )}
+                              {otherSkipped.map((row) => (
+                                <tr key={row.creator_code}>
+                                  <td>
+                                    <strong>{row.creator_code}</strong>
+                                  </td>
+                                  <td>
+                                    {row.topic || "General"}
+                                    {row.tier ? ` (${row.tier})` : ""}
+                                  </td>
+                                  <td>{formatInr(row.unit_price_inr)}</td>
+                                  <td>
+                                    {row.reason}{" "}
+                                    <button
+                                      type="button"
+                                      className="link-btn"
+                                      onClick={() =>
+                                        void sendMessage(`Why not ${row.creator_code}?`)
+                                      }
+                                    >
+                                      Ask
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
                             </tbody>
                           </table>
-                        )}
-                      </>
-                    ) : (
-                      <p className="explanation-text">{data.plan.why_not.reason}</p>
-                    )}
-                  </div>
-                )}
+                        </details>
+                      )}
+                    </section>
+                  )}
 
-                {diff?.changed && (
-                  <div className="card">
-                    <h3 className="panel-title">
-                      Before / after diff {lastAction ? `(${lastAction})` : ""}
-                    </h3>
-                    <div className="muted">
-                      Spend delta: {diff.spend_delta_inr >= 0 ? "+" : ""}
-                      {formatInr(diff.spend_delta_inr)}
+                  {/* Ask anything conversation thread */}
+                  <section className="section" aria-label="Ask questions or adjust plan">
+                    <div className="section-head">
+                      <h2>Ask a question or change the plan</h2>
+                      <span className="muted">Answers come straight from data &amp; ledger</span>
                     </div>
-                    {diff.creators.length > 0 && (
-                      <table className="diff-table">
-                        <thead>
-                          <tr>
-                            <th>Creator</th>
-                            <th>Before</th>
-                            <th>After</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {diff.creators.map((c) => (
-                            <tr key={c.creator_code}>
-                              <td>{c.creator_code}</td>
-                              <td>{c.before_posts}</td>
-                              <td>{c.after_posts}</td>
-                            </tr>
+
+                    <div className="chat-card">
+                      {messages.length > 0 && (
+                        <div className="thread">
+                          {messages.map((msg) => (
+                            <div
+                              key={msg.id}
+                              className={
+                                msg.role === "user" ? "bubble-user" : "bubble-bot"
+                              }
+                            >
+                              {msg.text}
+                              {msg.diff?.changed && (
+                                <div className="diff-pill">
+                                  Plan updated · Spend change:{" "}
+                                  {msg.diff.spend_delta_inr >= 0 ? "+" : ""}
+                                  {formatInr(msg.diff.spend_delta_inr)}
+                                  {msg.diff.creators.length > 0
+                                    ? ` · ${msg.diff.creators
+                                        .map(
+                                          (c) =>
+                                            `${c.creator_code} (${c.before_posts}→${c.after_posts})`,
+                                        )
+                                        .join(", ")}`
+                                    : ""}
+                                </div>
+                              )}
+                            </div>
                           ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                )}
+                          <div ref={threadEndRef} />
+                        </div>
+                      )}
 
-                <div className="card">
-                  <h3 className="panel-title">Push back or adjust</h3>
-                  <p className="muted" style={{ margin: 0 }}>
-                    Try &ldquo;Cut budget to ₹6 lakh&rdquo;, &ldquo;Play safer&rdquo;,
-                    &ldquo;Why not C-01?&rdquo;, or &ldquo;Avoid political&rdquo;.
-                  </p>
-                  <form
-                    className="chat-form"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void sendChat(chatInput);
-                    }}
-                  >
-                    <input
-                      type="text"
-                      className="chat-input"
-                      aria-label="Push back on plan"
-                      value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
-                      placeholder="Cut budget to ₹6 lakh"
-                      maxLength={500}
-                    />
-                    <button
-                      type="submit"
-                      className="btn btn-primary btn-sm"
-                      disabled={loading || !chatInput.trim()}
-                    >
-                      Re-plan
-                    </button>
-                  </form>
-                </div>
+                      <form
+                        className="composer-card"
+                        style={{ maxWidth: "100%", boxShadow: "none" }}
+                        onSubmit={(e: FormEvent) => {
+                          e.preventDefault();
+                          void sendMessage(chatInput);
+                        }}
+                      >
+                        <input
+                          type="text"
+                          className="composer-input"
+                          aria-label="Ask a question or request a change"
+                          value={chatInput}
+                          onChange={(e) => setChatInput(e.target.value)}
+                          placeholder="Ask anything — e.g. 'What is their content niche?' or 'Cut budget to ₹6 lakh'"
+                          maxLength={500}
+                        />
+                        <button
+                          type="submit"
+                          className="btn btn-primary btn-sm"
+                          disabled={loading || !chatInput.trim()}
+                        >
+                          {loading ? "Thinking…" : "Ask"}
+                        </button>
+                      </form>
 
-                {data.flags.length > 0 && (
-                  <div className="card">
-                    <h3 className="panel-title">Worth checking</h3>
-                    {data.flags.map((f, i) => (
-                      <div key={`${f.creator_code}-${i}`} className="muted" style={{ marginBottom: 6 }}>
-                        <strong>{f.creator_code}:</strong> {f.message}{" "}
-                        <Badge kind={f.badge} />
+                      <div className="followup-chips">
+                        {FOLLOWUP_CHIPS.map((chip) => (
+                          <button
+                            key={chip}
+                            type="button"
+                            className="followup-chip"
+                            onClick={() => void sendMessage(chip)}
+                            disabled={loading}
+                          >
+                            {chip}
+                          </button>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                )}
-              </aside>
-            </div>
+                    </div>
+                  </section>
+
+                  {/* Calm bottom actions */}
+                  <section className="section">
+                    <div className="action-bar">
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => void openFastForward()}
+                        >
+                          Verify later
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => void openStandout()}
+                        >
+                          How it holds up
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => void openLeakAudit()}
+                        >
+                          Data &amp; leak audit
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-approve"
+                        onClick={() => void handleApprove()}
+                        disabled={loading}
+                      >
+                        {approval ? "Approved ✓" : "Approve plan"}
+                      </button>
+                    </div>
+
+                    {approval && (
+                      <div className="alert alert-success" role="region" aria-label="Approval record">
+                        <div className="pick-top" style={{ alignItems: "center" }}>
+                          <div>
+                            <strong>Saved approval: {approval.approval_id}</strong>
+                            <div className="mono">SHA-256: {approval.plan_hash}</div>
+                            <div className="muted">
+                              {approval.model_version} · {approval.approved_at}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => downloadRecord(approval)}
+                          >
+                            Download JSON
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                </>
+              )}
+            </>
           )}
         </div>
       </main>
 
-      {receipt && (
+      {/* Receipt modal */}
+      {activeModal === "receipt" && receipt && (
         <div
           className="modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Figure receipt"
-          onClick={() => setReceipt(null)}
+          onClick={() => setActiveModal(null)}
         >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="section-header">
-              <h3 className="panel-title" style={{ margin: 0 }}>
-                {receipt.label}
-              </h3>
+            <div className="modal-head">
+              <h3>{receipt.label}</h3>
               <Badge kind={receipt.badge} />
             </div>
-            <div className="stat-value" style={{ marginBottom: 10 }}>
+            <div className="kpi-value" style={{ marginBottom: 10 }}>
               {receipt.formatted}
             </div>
             <div className="muted">
@@ -1019,14 +1011,14 @@ export default function HomePage() {
                 <strong>Source:</strong> {receipt.source}
               </div>
               <div>
-                <strong>Raw value:</strong> <code>{String(receipt.value)}</code>
+                <strong>Exact value:</strong> <code>{String(receipt.value)}</code>
               </div>
             </div>
-            <div style={{ marginTop: 14, textAlign: "right" }}>
+            <div style={{ marginTop: 16, textAlign: "right" }}>
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setReceipt(null)}
+                className="btn btn-ghost btn-sm"
+                onClick={() => setActiveModal(null)}
               >
                 Close (Esc)
               </button>
@@ -1035,9 +1027,203 @@ export default function HomePage() {
         </div>
       )}
 
+      {/* Fast-forward modal */}
+      {activeModal === "fastforward" && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setActiveModal(null)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>What happened next (Apr–Jun 2019)</h3>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setActiveModal(null)}
+              >
+                Close
+              </button>
+            </div>
+            {modalLoading ? (
+              <p className="muted">Loading real later uploads…</p>
+            ) : fastForward ? (
+              <>
+                <p className="muted" style={{ marginTop: 0 }}>
+                  <em>{fastForward.disclaimer}</em>
+                </p>
+                {fastForward.note && <p>{fastForward.note}</p>}
+                {fastForward.rows.length > 0 && (
+                  <>
+                    <div className="understood-bar" style={{ marginBottom: 10 }}>
+                      <span>
+                        <strong>Forecast:</strong>{" "}
+                        {formatCompact(fastForward.total_forecast_views)} views ·{" "}
+                        <strong>Actual:</strong>{" "}
+                        {formatCompact(fastForward.total_actual_views ?? 0)} views
+                      </span>
+                    </div>
+                    <table className="compact-table">
+                      <thead>
+                        <tr>
+                          <th>Creator</th>
+                          <th>Niche</th>
+                          <th>Forecast</th>
+                          <th>Actual</th>
+                          <th>Result</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {fastForward.rows.map((r) => (
+                          <tr key={r.creator_code}>
+                            <td>
+                              <strong>{r.creator_code}</strong>
+                            </td>
+                            <td>{r.topic || "—"}</td>
+                            <td>{formatCompact(r.forecast_views)}</td>
+                            <td>{formatCompact(r.actual_views)}</td>
+                            <td>
+                              <span className={`pill ${r.miss ? "pill-warn" : "pill-ok"}`}>
+                                {r.miss ? "Miss" : "In range"}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
+                )}
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {/* Stress-test modal */}
+      {activeModal === "standout" && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setActiveModal(null)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>How the plan holds up</h3>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setActiveModal(null)}
+              >
+                Close
+              </button>
+            </div>
+            {modalLoading ? (
+              <p className="muted">
+                Running 300 simulated worlds across all 3 simulated price models…
+              </p>
+            ) : standout ? (
+              <>
+                {standout.stability && (
+                  <div style={{ marginBottom: 14 }}>
+                    <strong>Stability ({standout.stability.n_worlds} worlds)</strong>
+                    <div className="muted" style={{ marginTop: 4 }}>
+                      {standout.stability.creators.slice(0, 6).map((row) => (
+                        <div key={row.creator_code}>{row.summary}</div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {standout.flip_points.length > 0 && (
+                  <div style={{ marginBottom: 14 }}>
+                    <strong>What would make us drop a creator</strong>
+                    <div className="muted" style={{ marginTop: 4 }}>
+                      {standout.flip_points.map((fp) => (
+                        <div key={fp.creator_code}>{fp.summary}</div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {standout.tripwires.length > 0 && (
+                  <div>
+                    <strong>Tripwires (when to pause)</strong>
+                    <div className="muted" style={{ marginTop: 4 }}>
+                      {standout.tripwires.map((tw) => (
+                        <div key={tw.creator_code}>{tw.rule}</div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      {/* Leak audit modal */}
+      {activeModal === "leak" && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setActiveModal(null)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>Data &amp; leak audit</h3>
+              <Badge
+                kind={leakReport?.all_automated_checks_passed ? "DATA" : "SIMULATED"}
+              />
+            </div>
+            {modalLoading ? (
+              <p className="muted">Loading audit report…</p>
+            ) : leakReport ? (
+              <>
+                {leakReport.n_feature_rows && (
+                  <p className="muted" style={{ marginTop: 0 }}>
+                    Audited{" "}
+                    <strong>
+                      {leakReport.n_feature_rows.toLocaleString("en-IN")}
+                    </strong>{" "}
+                    real YouNiverse feature rows.
+                  </p>
+                )}
+                {leakReport.checks && Object.keys(leakReport.checks).length > 0 && (
+                  <ul className="muted" style={{ paddingLeft: 18 }}>
+                    {Object.entries(leakReport.checks).map(([k, ok]) => (
+                      <li key={k}>
+                        {ok ? "✓" : "✗"} <code>{k}</code>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div style={{ marginTop: 12 }}>
+                  <strong>Known limits we cannot fix</strong>
+                  <ul className="muted" style={{ paddingLeft: 18, marginTop: 4 }}>
+                    {leakReport.known_unfixable_leaks.map((leak) => (
+                      <li key={leak.id}>{leak.summary}</li>
+                    ))}
+                  </ul>
+                </div>
+                <div style={{ marginTop: 16, textAlign: "right" }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setActiveModal(null)}
+                  >
+                    Close
+                  </button>
+                </div>
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
+
       <footer className="footer">
         <div className="container footer-inner">
-          <span>Data citation: YouNiverse (CC BY 4.0, Zenodo 4650046)</span>
+          <span>YouNiverse (CC BY 4.0, Zenodo 4650046)</span>
           <span>Data ends 2019 · Prices are SIMULATED</span>
           <span>Works offline (DEMO_OFFLINE=1)</span>
         </div>

@@ -8,6 +8,8 @@ from typing import Literal
 
 import pulp
 
+from core.ledger import format_inr
+
 GoalMode = Literal["reach", "safer", "engagement"]
 
 DEFAULT_MAX_SHARE = 0.40
@@ -185,17 +187,19 @@ def explain_infeasibility(
         codes = ", ".join(sorted(forced_in_set))
         return InfeasiblePlan(
             reason=(
-                f"Forced creator(s) ({codes}) cost ₹{forced_cost:,}, exceeding the "
-                f"₹{budget_inr:,} budget by ₹{shortfall:,}."
+                f"Forced creator(s) ({codes}) cost {format_inr(forced_cost)}, exceeding the "
+                f"{format_inr(budget_inr)} budget by {format_inr(shortfall)}."
             ),
             conflicting_rule="budget_limit",
-            suggestion=(f"Raise budget to at least ₹{forced_cost:,} or remove a forced creator."),
+            suggestion=(
+                f"Raise budget to at least {format_inr(forced_cost)} or remove a forced creator."
+            ),
         )
 
     return InfeasiblePlan(
         reason=(
-            f"No combination satisfies budget ₹{budget_inr:,} with a {int(cap * 100)}% creator cap "
-            "and current exclusions."
+            f"No combination satisfies budget {format_inr(budget_inr)} with a "
+            f"{int(cap * 100)}% creator cap and current exclusions."
         ),
         conflicting_rule="creator_cap_or_budget",
         suggestion="Raise the budget, relax the creator cap, or remove exclusions.",

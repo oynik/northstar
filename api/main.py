@@ -241,6 +241,7 @@ def create_app() -> FastAPI:
 
         tool_call, used_fallback = route_message(payload.message)
         why_not_code: str | None = None
+        custom_question: str | None = None
         action_name = tool_call.tool
 
         if isinstance(tool_call, SetBudgetTool):
@@ -273,14 +274,19 @@ def create_app() -> FastAPI:
                 "action": action_name,
                 "new_brief": new_brief,
                 **before_result,
+                "chat_reply": "Plan approved and saved with a SHA-256 verification hash.",
                 "diff": {"changed": False, "creators": [], "spend_delta_inr": 0},
                 "approval": approval,
                 "used_fallback": used_fallback,
             }
         elif isinstance(tool_call, ExplainTool):
-            pass
+            custom_question = tool_call.question or payload.message
 
-        after_result = execute_campaign_plan(new_brief, why_not_code=why_not_code)
+        after_result = execute_campaign_plan(
+            new_brief,
+            why_not_code=why_not_code,
+            custom_question=custom_question,
+        )
         diff = compute_plan_diff(before_result.get("plan"), after_result.get("plan"))
         return {
             "action": action_name,
