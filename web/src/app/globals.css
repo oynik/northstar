@@ -74,12 +74,15 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
+  height: 44px;
+  overflow: hidden;
 }
 
 .brand-logo {
-  height: 36px;
+  height: 76px;
   width: auto;
   display: block;
+  mix-blend-mode: multiply;
 }
 
 .phase-pill {

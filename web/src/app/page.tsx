@@ -68,7 +68,7 @@ interface ApprovalRecord {
 }
 
 const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
 const STORAGE_KEY = "northstar.approvals.v1";
 
 const EXAMPLE_GOALS = [
@@ -151,8 +151,9 @@ export default function HomePage() {
       const data = (await res.json()) as PlanResponse;
       setResult(data);
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Could not reach the Northstar API.";
+      const rawMessage =
+        err instanceof Error ? err.message : "Could not reach the Northstar API";
+      const message = rawMessage.endsWith(".") ? rawMessage : `${rawMessage}.`;
       setError(
         `${message} Check that the FastAPI server is running at ${API_BASE}.`,
       );
