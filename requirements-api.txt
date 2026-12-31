@@ -8,3 +8,7 @@ fastapi==0.168.1
 uvicorn==0.57.0
 # pydantic 2.14.4 released 2026-11-19
 pydantic==2.14.4
+# PuLP 3.3.2 (<3.4 as recommended) released 2026-05-25
+PuLP==3.3.2
+# numpy 2.5.5 released 2026-11-15
+numpy==2.5.5
