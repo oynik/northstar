@@ -123,6 +123,16 @@ function storageKeyFor(modelVersion: string): string {
   return `northstar.approvals.v2.${modelVersion}`;
 }
 
+const WORKSPACE_CACHE_KEY = "northstar.workspace.v1";
+
+interface CachedWorkspace {
+  scenarios: ScenarioSnapshot[];
+  activeScenarioId: string | null;
+  messages: ConversationMessage[];
+  goalInput: string;
+  approval: ApprovalRecord | null;
+}
+
 export default function HomePage() {
   const [goalInput, setGoalInput] = useState("");
   const [chatInput, setChatInput] = useState("");
@@ -146,6 +156,7 @@ export default function HomePage() {
   const [slowNotice, setSlowNotice] = useState(false);
   const [llmActive, setLlmActive] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
 
   const activeScenario = useMemo(
@@ -153,6 +164,48 @@ export default function HomePage() {
     [scenarios, activeScenarioId],
   );
   const data = activeScenario?.data ?? null;
+
+  // Restore saved workspace (scenario tabs, chat history, approval) after client hydration.
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(WORKSPACE_CACHE_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as Partial<CachedWorkspace>;
+        if (Array.isArray(saved.scenarios) && saved.scenarios.length > 0) {
+          setScenarios(saved.scenarios);
+          setActiveScenarioId(saved.activeScenarioId ?? saved.scenarios[saved.scenarios.length - 1].id);
+        }
+        if (Array.isArray(saved.messages)) setMessages(saved.messages);
+        if (typeof saved.goalInput === "string") setGoalInput(saved.goalInput);
+        if (saved.approval) setApproval(saved.approval);
+      }
+    } catch {
+      // Ignore corrupt cache entries.
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  // Save workspace changes to localStorage so reloads never wipe the manager's plans.
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      if (scenarios.length === 0) {
+        window.localStorage.removeItem(WORKSPACE_CACHE_KEY);
+        return;
+      }
+      const payload: CachedWorkspace = {
+        scenarios,
+        activeScenarioId,
+        messages,
+        goalInput,
+        approval,
+      };
+      window.localStorage.setItem(WORKSPACE_CACHE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors gracefully.
+    }
+  }, [hydrated, scenarios, activeScenarioId, messages, goalInput, approval]);
 
   useEffect(() => {
     fetch(`${API_BASE}/health`)
@@ -455,6 +508,11 @@ export default function HomePage() {
     setWelcomeReply(null);
     setError(null);
     setGoalInput("");
+    try {
+      window.localStorage.removeItem(WORKSPACE_CACHE_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
   }
 
   // Sort by highest expected contribution so the top 4 showcase cards are always the biggest impact.
