@@ -1,14 +1,26 @@
 {
   "name": "northstar-web",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
-  "description": "Northstar web interface scaffold (Next.js + TypeScript arrives in Phase 1).",
+  "description": "Northstar creator campaign budget co-pilot — Phase 1 walking skeleton.",
   "engines": {
     "node": ">=20.9.0"
   },
   "scripts": {
-    "dev": "node -e \"console.log('Next.js dev server is added in Phase 1.')\"",
-    "build": "node -e \"console.log('Phase 0 web scaffold build OK (Next.js arrives in Phase 1).')\"",
-    "lint": "node -e \"console.log('Phase 0 web lint placeholder OK.')\""
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "15.5.31",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "typescript": "5.9.3"
   }
 }
