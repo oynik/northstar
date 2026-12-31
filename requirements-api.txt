@@ -1,3 +1,10 @@
 # Runtime API dependencies for Render/Docker deployment.
-# Dependencies will be added and exact-pinned (releases >= 2 weeks old) starting in Phase 1 / Phase 7.
+# Exact-pinned to releases at least 2 weeks old as of 2026-12-31.
 # Training-only packages (for example LightGBM) must NOT be added here.
+
+# fastapi 0.168.1 released 2026-12-14
+fastapi==0.168.1
+# uvicorn 0.57.0 released 2026-12-14
+uvicorn==0.57.0
+# pydantic 2.14.4 released 2026-11-19
+pydantic==2.14.4

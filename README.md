@@ -2,7 +2,7 @@
 
 Creator campaign budget co-pilot (**Spend It Right** implementation plan) that turns one sentence and a budget into an auditable creator plan a manager can question, change, and approve.
 
-> **Status:** Phase 0 (project setup & CI scaffold). No model, API, or frontend features are live yet.
+> **Status:** Phase 1 (walking skeleton on test-fixture data). Sentence in → fixture plan out → browser-saved approval record works locally. Trained models and PuLP optimisation arrive in Phases 4–5.
 
 ## What makes Northstar different
 
@@ -66,7 +66,7 @@ make check
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-api.txt -r requirements-dev.txt
 Push-Location web; npm ci; Pop-Location
 
 # Run checks
@@ -78,12 +78,28 @@ Push-Location web; npm run build; Pop-Location
 
 > **Python version note:** Kaggle and the deployment Dockerfile target **Python 3.12**. CI runs Python 3.12. Avoid Python-version-specific syntax outside `>=3.11`.
 
+### Run the Phase 1 walking skeleton locally (Windows PowerShell)
+
+Terminal 1 (API):
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn api.main:app --reload --port 8000
+```
+
+Terminal 2 (Web):
+
+```powershell
+Push-Location web; npm run dev; Pop-Location
+```
+
+Open `http://localhost:3000`. All Phase 1 figures come from the 7-creator textbook test fixture (`is_test_fixture: true`), and all prices are labelled `SIMULATED`.
+
 ## Phase schedule
 
 | Phase | Branch | Gate | Tag | Status |
 | --- | --- | --- | --- | --- |
-| 0. Setup | `chore/p0-setup` | CI green on an empty project | `v0.0` | In progress |
-| 1. Walking skeleton | `feat/p1-skeleton` | Sentence in, plan out, approve works | `v0.1` | Planned |
+| 0. Setup | `chore/p0-setup` | CI green on an empty project | `v0.0` | Released (`v0.0`) |
+| 1. Walking skeleton | `feat/p1-skeleton` | Sentence in, plan out, approve works | `v0.1` | In progress |
 | 2. Data | `feat/p2-data` | Enough niche creators; checksums match | `v0.2` | Planned |
 | 3. Features | `feat/p3-features` | Leak tests pass | `v0.3` | Planned |
 | 4. Model | `feat/p4-model` | Beats recent median; coverage measured | `v0.4` | Planned |

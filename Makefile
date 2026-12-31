@@ -10,7 +10,7 @@ PIP := $(PYTHON) -m pip
 setup:
 	python3 -m venv $(VENV)
 	$(PIP) install --upgrade pip
-	$(PIP) install -r requirements-dev.txt
+	$(PIP) install -r requirements-api.txt -r requirements-dev.txt
 	cd web && npm ci
 
 lint:
