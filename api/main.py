@@ -242,23 +242,36 @@ def create_app() -> FastAPI:
         if payload.brief is not None:
             brief = _normalise_brief(payload.brief)
         elif payload.sentence is not None and payload.sentence.strip():
-            intent, chat_reply, used_fb = classify_initial_intent(payload.sentence)
-            if intent == "chat":
-                return {
-                    "intent": "chat",
-                    "brief": None,
-                    "plan": None,
-                    "range": None,
-                    "flags": [],
-                    "ledger": {},
-                    "question": None,
-                    "price_of_caution": None,
-                    "explanation": chat_reply,
-                    "chat_reply": chat_reply,
-                    "firewall_ok": True,
-                    "used_fallback": used_fb,
-                }
-            brief = parse_sentence_to_brief(payload.sentence)
+            compiled_text = payload.sentence.strip()
+            if payload.force_plan:
+                prior_user = [
+                    str(t.get("text", "")).strip()
+                    for t in (payload.history or [])[-6:]
+                    if t.get("role") == "user" and str(t.get("text", "")).strip()
+                ]
+                compiled_text = " ".join([*prior_user, compiled_text]).strip()
+            else:
+                intent, text_out, used_fb = classify_initial_intent(
+                    payload.sentence, history=payload.history
+                )
+                if intent == "chat":
+                    return {
+                        "intent": "chat",
+                        "brief": None,
+                        "plan": None,
+                        "range": None,
+                        "flags": [],
+                        "ledger": {},
+                        "question": None,
+                        "price_of_caution": None,
+                        "explanation": text_out,
+                        "chat_reply": text_out,
+                        "firewall_ok": True,
+                        "used_fallback": used_fb,
+                    }
+                if text_out:
+                    compiled_text = text_out
+            brief = parse_sentence_to_brief(compiled_text)
         else:
             raise HTTPException(
                 status_code=422, detail="Provide either a non-empty 'sentence' or a 'brief'."

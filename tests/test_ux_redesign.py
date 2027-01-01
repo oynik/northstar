@@ -234,3 +234,38 @@ def test_greetings_do_not_generate_fake_plans(monkeypatch) -> None:
     ).json()
     assert chat_hi["action"] == "explain"
     assert "live above" in chat_hi["chat_reply"].lower()
+
+
+def test_multiturn_preplan_history_compiles_into_plan(monkeypatch) -> None:
+    monkeypatch.setenv("USE_FIXTURE", "0")
+    monkeypatch.setenv("DEMO_OFFLINE", "1")
+    client = TestClient(create_app())
+
+    resp = client.post(
+        "/api/plan",
+        json={
+            "sentence": "yes, for college students with ₹5 lakh budget",
+            "history": [
+                {"role": "user", "text": "we are launching stickers"},
+                {"role": "assistant", "text": "Who is it for and what budget?"},
+            ],
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["intent"] == "plan"
+    assert body["brief"]["budget_inr"] == 500_000
+    assert body["plan"] is not None
+
+    forced = client.post(
+        "/api/plan",
+        json={
+            "sentence": "build it",
+            "history": [{"role": "user", "text": "sunscreen for students ₹4 lakh"}],
+            "force_plan": True,
+        },
+    )
+    assert forced.status_code == 200
+    fb = forced.json()
+    assert fb["intent"] == "plan"
+    assert fb["brief"]["budget_inr"] == 400_000

@@ -400,20 +400,32 @@ def _offline_initial_intent(sentence: str) -> tuple[Literal["chat", "plan"], str
     return "plan", ""
 
 
-def classify_initial_intent(sentence: str) -> tuple[Literal["chat", "plan"], str, bool]:
-    """Return `(intent, chat_reply, used_fallback)` using Gemini for instruction routing ONLY.
+def classify_initial_intent(
+    sentence: str,
+    history: list[dict[str, str]] | None = None,
+) -> tuple[Literal["chat", "plan"], str, bool]:
+    """Return `(intent, text_or_compiled_brief, used_fallback)` using Gemini for routing ONLY.
+
+    - When `intent == "chat"`, the second element is a friendly reply (zero digits/names).
+    - When `intent == "plan"`, the second element is the compiled brief sentence (or `""`
+      to use the original `sentence`).
 
     Zero figures or creator picks ever come from the LLM.
     """
     text = sentence.strip()
-    # Fast deterministic path for obvious greetings so we don't waste an API round-trip.
-    if not text or _GREETING_RE.match(text):
+    prior_turns = (history or [])[-6:]
+    # Fast deterministic path for obvious single-turn greetings.
+    if not prior_turns and (not text or _GREETING_RE.match(text)):
         intent, reply = _offline_initial_intent(text)
         return intent, reply, True
 
     if is_demo_offline() or not os.getenv("LLM_API_KEY", "").strip():
-        intent, reply = _offline_initial_intent(text)
-        return intent, reply, True
+        combined = " ".join(
+            [str(t.get("text", "")).strip() for t in prior_turns if t.get("role") == "user"]
+            + ([text] if text else [])
+        ).strip()
+        intent, reply = _offline_initial_intent(combined if prior_turns else text)
+        return intent, (combined if intent == "plan" and prior_turns else reply), True
 
     api_key = os.getenv("LLM_API_KEY", "").strip()
     model = os.getenv("LLM_MODEL", "gemini-2.5-flash").strip()
@@ -422,13 +434,26 @@ def classify_initial_intent(sentence: str) -> tuple[Literal["chat", "plan"], str
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
         f":generateContent?key={api_key}"
     )
+    convo_lines = [
+        f"{'Manager' if t.get('role') == 'user' else 'Northstar'}: {str(t.get('text', ''))[:240]}"
+        for t in prior_turns
+        if str(t.get("text", "")).strip()
+    ]
+    convo_block = ("\n".join(convo_lines) + "\n") if convo_lines else ""
     prompt = (
-        "Decide whether the user message is a casual greeting/question/off-topic chat "
-        "('chat') OR an actual marketing campaign brief requesting creator recommendations "
-        "('plan'). Return JSON only: "
-        '{"intent":"chat"|"plan","reply":"short friendly response without any numbers or names"}. '
-        "Never invent numbers, prices, metrics, or creator names. "
-        f"Message: {text}"
+        "You are the intake router for Northstar, an influencer campaign planner. "
+        "Decide whether the conversation still needs scoping ('chat') OR has enough info "
+        "to build a campaign plan now ('plan'). "
+        "Return 'plan' as soon as the manager states a campaign goal + budget (or explicitly "
+        "confirms they want a plan with a product/audience/budget). "
+        "Return 'chat' for greetings, off-topic chat, or vague mentions missing audience/budget "
+        "and ask ONE short, natural follow-up question (NO numbers, NO prices, NO creator names). "
+        "When returning 'plan', also include 'compiled_brief': ONE concise English sentence "
+        "combining ALL campaign details (product, audience, exact budget stated by manager, "
+        "goal if stated). Never invent numbers, metrics, or budgets the manager did not state. "
+        "Return JSON only: "
+        '{"intent":"chat"|"plan","reply":"...","compiled_brief":"..."}.\n'
+        f"{convo_block}Manager: {text}"
     )
     payload = json.dumps(
         {
@@ -448,7 +473,8 @@ def classify_initial_intent(sentence: str) -> tuple[Literal["chat", "plan"], str
             parsed = json.loads(raw_text)
             intent = parsed.get("intent")
             if intent == "plan":
-                return "plan", "", False
+                compiled = str(parsed.get("compiled_brief") or "").strip()
+                return "plan", compiled[:480], False
             if intent == "chat":
                 reply = str(parsed.get("reply") or "").strip()
                 # Firewall: never allow stray digits or creator codes from the LLM.
@@ -458,8 +484,12 @@ def classify_initial_intent(sentence: str) -> tuple[Literal["chat", "plan"], str
         except (urllib.error.URLError, TimeoutError, KeyError, ValueError, json.JSONDecodeError):
             continue
 
-    intent, reply = _offline_initial_intent(text)
-    return intent, reply, True
+    combined = " ".join(
+        [str(t.get("text", "")).strip() for t in prior_turns if t.get("role") == "user"]
+        + ([text] if text else [])
+    ).strip()
+    intent, reply = _offline_initial_intent(combined if prior_turns else text)
+    return intent, (combined if intent == "plan" and prior_turns else reply), True
 
 
 def is_demo_offline() -> bool:

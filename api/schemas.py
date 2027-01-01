@@ -27,6 +27,14 @@ class PlanRequest(BaseModel):
         default=None,
         description="Existing campaign brief JSON for stateless re-planning.",
     )
+    history: list[dict[str, str]] | None = Field(
+        default=None,
+        description="Optional prior pre-plan chat turns ({role, text}) for multi-turn scoping.",
+    )
+    force_plan: bool = Field(
+        default=False,
+        description="When true, compile history + sentence directly into a campaign plan.",
+    )
 
 
 class ChatRequest(BaseModel):

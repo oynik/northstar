@@ -123,6 +123,19 @@ function storageKeyFor(modelVersion: string): string {
   return `northstar.approvals.v2.${modelVersion}`;
 }
 
+const PIPELINE_STAGES = [
+  { title: "Understanding brief", sub: "Gemini instruction router" },
+  { title: "Auditing creators", sub: "Clean-first safety filter" },
+  { title: "Forecasting reach", sub: "LightGBM P10–P90 ranges" },
+  { title: "Optimising budget", sub: "PuLP integer solver" },
+];
+
+interface PrePlanTurn {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+}
+
 const WORKSPACE_CACHE_KEY = "northstar.workspace.v1";
 
 interface CachedWorkspace {
@@ -136,7 +149,9 @@ interface CachedWorkspace {
 export default function HomePage() {
   const [goalInput, setGoalInput] = useState("");
   const [chatInput, setChatInput] = useState("");
-  const [welcomeReply, setWelcomeReply] = useState<string | null>(null);
+  const [prePlanTurns, setPrePlanTurns] = useState<PrePlanTurn[]>([]);
+  const [isBuilding, setIsBuilding] = useState(false);
+  const [pipelineStep, setPipelineStep] = useState(0);
   const [scenarios, setScenarios] = useState<ScenarioSnapshot[]>([]);
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
@@ -158,6 +173,7 @@ export default function HomePage() {
   const [error, setError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const prePlanEndRef = useRef<HTMLDivElement | null>(null);
 
   const activeScenario = useMemo(
     () => scenarios.find((s) => s.id === activeScenarioId) ?? scenarios[scenarios.length - 1] ?? null,
@@ -285,21 +301,57 @@ export default function HomePage() {
     }
   }
 
-  async function submitBrief(sentence: string) {
+  useEffect(() => {
+    if (prePlanTurns.length > 0) {
+      prePlanEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [prePlanTurns]);
+
+  async function submitBrief(sentence: string, forcePlan = false) {
     const trimmed = sentence.trim();
-    if (!trimmed) {
+    if (!trimmed && !forcePlan) {
       setError("Say hello or describe your product, audience, and budget in one sentence.");
       return;
     }
+    const priorHistory = prePlanTurns.map((t) => ({ role: t.role, text: t.text }));
+    const looksReady =
+      forcePlan ||
+      /₹|\blakh\b|\blac\b|\bcrore\b|\b\d{4,}/i.test(trimmed) ||
+      /₹|\blakh\b|\blac\b|\bcrore\b|\b\d{4,}/i.test(
+        priorHistory
+          .filter((t) => t.role === "user")
+          .map((t) => t.text)
+          .join(" "),
+      );
+
+    if (trimmed) {
+      setPrePlanTurns((prev) => [...prev, { id: `pu-${Date.now()}`, role: "user", text: trimmed }]);
+    }
+    setGoalInput("");
     setLoading(true);
     setError(null);
-    setWelcomeReply(null);
+
+    let stepTimer: number | null = null;
+    const startedAt = Date.now();
+    if (looksReady) {
+      setIsBuilding(true);
+      setPipelineStep(0);
+      stepTimer = window.setInterval(() => {
+        setPipelineStep((prev) => (prev < 3 ? prev + 1 : 3));
+      }, 420);
+    }
+
     try {
+      const payloadSentence = trimmed || "Build the plan from our conversation";
       const res = await withSlowNotice(() =>
         fetch(`${API_BASE}/api/plan`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sentence: trimmed }),
+          body: JSON.stringify({
+            sentence: payloadSentence,
+            history: priorHistory.length > 0 ? priorHistory : undefined,
+            force_plan: forcePlan,
+          }),
         }),
       );
       if (!res.ok) {
@@ -308,26 +360,51 @@ export default function HomePage() {
       }
       const next = (await res.json()) as PlanResponse;
       if (next.intent === "chat" || !next.plan || !next.brief) {
-        setWelcomeReply(
-          next.chat_reply ||
-            "Hi! Tell me your product, audience, and budget in one sentence to build a creator plan.",
-        );
+        if (stepTimer) window.clearInterval(stepTimer);
+        setIsBuilding(false);
+        setPrePlanTurns((prev) => [
+          ...prev,
+          {
+            id: `pa-${Date.now()}`,
+            role: "assistant",
+            text:
+              next.chat_reply ||
+              "Hi! Tell me your product, audience, and budget in one sentence to build a creator plan.",
+          },
+        ]);
         return;
       }
+
+      // Let the Gemini shimmer + pipeline animation glide gracefully to completion.
+      if (looksReady) {
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < 1450) {
+          await new Promise((resolve) => window.setTimeout(resolve, 1450 - elapsed));
+        }
+        setPipelineStep(3);
+      } else {
+        setIsBuilding(true);
+        setPipelineStep(3);
+        await new Promise((resolve) => window.setTimeout(resolve, 650));
+      }
+
       setApproval(null);
       setMessages([]);
       setDrawerOpen(false);
       setExpandedReceipts({});
       setFastForward(null);
       setStandout(null);
+      setPrePlanTurns([]);
       pushScenario(next, true);
-      setGoalInput(trimmed);
+      setGoalInput(payloadSentence);
     } catch (err) {
       const raw = err instanceof Error ? err.message : "Could not reach the Northstar API";
       setError(
         `${raw.endsWith(".") ? raw : `${raw}.`} Check that FastAPI is running at ${API_BASE}.`,
       );
     } finally {
+      if (stepTimer) window.clearInterval(stepTimer);
+      setIsBuilding(false);
       setLoading(false);
     }
   }
@@ -505,7 +582,8 @@ export default function HomePage() {
     setMessages([]);
     setDrawerOpen(false);
     setApproval(null);
-    setWelcomeReply(null);
+    setPrePlanTurns([]);
+    setIsBuilding(false);
     setError(null);
     setGoalInput("");
     try {
@@ -609,39 +687,150 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* EMPTY WELCOME SCREEN (handles greetings like "hi" gracefully!) */}
-          {!data ? (
+          {/* GEMINI LIQUID SHIMMER & LIVE PIPELINE ANIMATION */}
+          {isBuilding ? (
+            <section className="pipeline-stage-wrap" aria-live="polite" aria-label="Building plan">
+              <div className="pipeline-rail">
+                <div className="pipeline-beam" aria-hidden="true" />
+                <div className="pipeline-title-row">
+                  <div className="pipeline-heading">
+                    <span className="pipeline-spark" aria-hidden="true" />
+                    Northstar is assembling your creator plan…
+                  </div>
+                  <span className="muted">Real YouNiverse data · zero invented numbers</span>
+                </div>
+                <div className="pipeline-steps">
+                  {PIPELINE_STAGES.map((stage, idx) => {
+                    const state =
+                      idx < pipelineStep ? "done" : idx === pipelineStep ? "active" : "";
+                    return (
+                      <div key={stage.title} className={`pipeline-step ${state}`}>
+                        <span className="step-orb">
+                          {idx < pipelineStep ? "✓" : idx + 1}
+                        </span>
+                        <div>
+                          <div className="step-name">{stage.title}</div>
+                          <div className="step-sub">{stage.sub}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="shimmer-hero" aria-hidden="true" />
+
+              <div className="shimmer-grid" aria-hidden="true">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div
+                    key={idx}
+                    className="shimmer-card"
+                    style={{ animationDelay: `${idx * 180}ms` }}
+                  >
+                    <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                      <div className="shimmer-circle" />
+                      <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
+                        <div className="shimmer-bar" style={{ height: 14, width: "58%" }} />
+                        <div className="shimmer-bar" style={{ height: 10, width: "42%" }} />
+                      </div>
+                    </div>
+                    <div className="shimmer-bar" style={{ height: 68, width: "100%" }} />
+                    <div className="shimmer-bar" style={{ height: 14, width: "68%" }} />
+                    <div className="shimmer-bar" style={{ height: 8, width: "100%" }} />
+                    <div className="shimmer-bar" style={{ height: 11, width: "86%" }} />
+                    <div className="shimmer-bar" style={{ height: 11, width: "74%" }} />
+                    <div
+                      className="shimmer-bar"
+                      style={{ height: 32, width: "100%", marginTop: "auto" }}
+                    />
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : !data ? (
             <section className="welcome-wrap" aria-label="Start a campaign">
               <div className="welcome-badge">✦ Brand-first creator campaign co-pilot</div>
               <h1 className="welcome-title">One sentence in. Your best creator plan out.</h1>
               <p className="welcome-sub">
                 Tell Northstar what you&apos;re launching, who it&apos;s for, and your budget.
-                Say hello, ask anything, or compare budgets side-by-side.
+                Chat naturally — when you&apos;re ready, we&apos;ll build the plan automatically.
               </p>
 
-              <form
-                className="welcome-composer"
-                onSubmit={(e: FormEvent) => {
-                  e.preventDefault();
-                  void submitBrief(goalInput);
-                }}
-              >
-                <input
-                  className="welcome-input"
-                  type="text"
-                  value={goalInput}
-                  onChange={(e) => setGoalInput(e.target.value)}
-                  placeholder="Try 'hi' or 'We are launching a sunscreen for college students with ₹10 lakh'"
-                  aria-label="Campaign brief or greeting"
-                />
-                <button type="submit" className="btn btn-cyan" disabled={loading}>
-                  {loading ? "Thinking…" : "Ask Northstar"}
-                </button>
-              </form>
+              {prePlanTurns.length === 0 ? (
+                <form
+                  className="welcome-composer"
+                  onSubmit={(e: FormEvent) => {
+                    e.preventDefault();
+                    void submitBrief(goalInput);
+                  }}
+                >
+                  <input
+                    className="welcome-input"
+                    type="text"
+                    value={goalInput}
+                    onChange={(e) => setGoalInput(e.target.value)}
+                    placeholder="Try 'hi', 'we are launching stickers', or a full brief with ₹10 lakh"
+                    aria-label="Campaign brief or greeting"
+                  />
+                  <button type="submit" className="btn btn-cyan" disabled={loading}>
+                    {loading ? "Thinking…" : "Ask Northstar"}
+                  </button>
+                </form>
+              ) : (
+                <div className="preplan-chat-card" role="region" aria-label="Planning conversation">
+                  <div className="preplan-thread" aria-live="polite">
+                    {prePlanTurns.map((turn) => (
+                      <div
+                        key={turn.id}
+                        className={`preplan-bubble ${
+                          turn.role === "user" ? "preplan-bubble-user" : "preplan-bubble-ai"
+                        }`}
+                      >
+                        {turn.role === "assistant" && <strong>Northstar: </strong>}
+                        {turn.text}
+                      </div>
+                    ))}
+                    <div ref={prePlanEndRef} />
+                  </div>
 
-              {welcomeReply && (
-                <div className="welcome-reply" role="status">
-                  <strong>Northstar:</strong> {welcomeReply}
+                  <form
+                    className="preplan-composer"
+                    onSubmit={(e: FormEvent) => {
+                      e.preventDefault();
+                      void submitBrief(goalInput);
+                    }}
+                  >
+                    <input
+                      className="welcome-input"
+                      type="text"
+                      value={goalInput}
+                      onChange={(e) => setGoalInput(e.target.value)}
+                      placeholder="Reply — e.g. 'yes, for college students with ₹5 lakh budget'"
+                      aria-label="Reply to Northstar"
+                      autoFocus
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-cyan btn-sm"
+                      disabled={loading || !goalInput.trim()}
+                    >
+                      {loading ? "Thinking…" : "Reply"}
+                    </button>
+                  </form>
+
+                  <div className="preplan-actions-row">
+                    <span className="muted">
+                      Keep chatting, or share your audience &amp; budget to launch the planner.
+                    </span>
+                    <button
+                      type="button"
+                      className="force-plan-btn"
+                      onClick={() => void submitBrief(goalInput, true)}
+                      disabled={loading}
+                    >
+                      ✦ Build plan now
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -651,10 +840,7 @@ export default function HomePage() {
                     key={prompt}
                     type="button"
                     className="starter-btn"
-                    onClick={() => {
-                      setGoalInput(prompt);
-                      void submitBrief(prompt);
-                    }}
+                    onClick={() => void submitBrief(prompt)}
                   >
                     {prompt}
                   </button>
@@ -682,7 +868,10 @@ export default function HomePage() {
               {data.plan && data.brief && (
                 <>
                   {/* 1. UPPER DASHBOARD BAR */}
-                  <section className="upper-dashboard" aria-label="Campaign upper dashboard">
+                  <section
+                    className="upper-dashboard soothe-reveal"
+                    aria-label="Campaign upper dashboard"
+                  >
                     <div className="upper-row">
                       <div className="upper-left">
                         <div className="context-tags">
