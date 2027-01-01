@@ -1,6 +1,8 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, PointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import { AgentPipeline } from "@/components/AgentPipeline";
+import { CreatorCard } from "@/components/CreatorCard";
 import { NorthstarLogo } from "@/components/NorthstarLogo";
 import type {
   ApprovalRecord,
@@ -158,6 +160,9 @@ export default function HomePage() {
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showAllCards, setShowAllCards] = useState(false);
+  const [swipeIdx, setSwipeIdx] = useState(0);
+  const [dragX, setDragX] = useState(0);
+  const dragStartRef = useRef<number | null>(null);
   const [expandedReceipts, setExpandedReceipts] = useState<Record<string, boolean>>({});
   const [approval, setApproval] = useState<ApprovalRecord | null>(null);
   const [fastForward, setFastForward] = useState<FastForwardResponse | null>(null);
@@ -329,7 +334,7 @@ export default function HomePage() {
       setPipelineStep(0);
       stepTimer = window.setInterval(() => {
         setPipelineStep((prev) => (prev < 3 ? prev + 1 : 3));
-      }, 420);
+      }, 650);
     }
 
     try {
@@ -366,23 +371,25 @@ export default function HomePage() {
         return;
       }
 
-      // Let the Gemini shimmer + pipeline animation glide gracefully to completion.
+      // Let the 3-agent neural wire choreography glide gracefully before cards reveal.
       if (looksReady) {
         const elapsed = Date.now() - startedAt;
-        if (elapsed < 1450) {
-          await new Promise((resolve) => window.setTimeout(resolve, 1450 - elapsed));
+        if (elapsed < 2600) {
+          await new Promise((resolve) => window.setTimeout(resolve, 2600 - elapsed));
         }
         setPipelineStep(3);
       } else {
         setIsBuilding(true);
+        setPipelineStep(2);
+        await new Promise((resolve) => window.setTimeout(resolve, 1100));
         setPipelineStep(3);
-        await new Promise((resolve) => window.setTimeout(resolve, 650));
       }
 
       setApproval(null);
       setMessages([]);
       setDrawerOpen(false);
       setExpandedReceipts({});
+      setSwipeIdx(0);
       setFastForward(null);
       setStandout(null);
       setPrePlanTurns([]);
@@ -626,6 +633,37 @@ export default function HomePage() {
         ? "Engagement (likes)"
         : "Max reach (views)";
 
+  async function replayPipeline() {
+    setIsBuilding(true);
+    setPipelineStep(0);
+    for (let s = 1; s <= 3; s++) {
+      await new Promise((resolve) => window.setTimeout(resolve, 680));
+      setPipelineStep(s);
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 550));
+    setIsBuilding(false);
+  }
+
+  function handleSwipeStart(e: PointerEvent<HTMLDivElement>) {
+    dragStartRef.current = e.clientX;
+    setDragX(0);
+  }
+
+  function handleSwipeMove(e: PointerEvent<HTMLDivElement>) {
+    if (dragStartRef.current === null) return;
+    setDragX(e.clientX - dragStartRef.current);
+  }
+
+  function handleSwipeEnd() {
+    if (dragStartRef.current === null) return;
+    const dx = dragX;
+    dragStartRef.current = null;
+    setDragX(0);
+    if (allItems.length <= 1) return;
+    if (dx < -60) setSwipeIdx((prev) => (prev + 1) % allItems.length);
+    else if (dx > 60) setSwipeIdx((prev) => (prev - 1 + allItems.length) % allItems.length);
+  }
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -668,66 +706,9 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* GEMINI LIQUID SHIMMER & LIVE PIPELINE ANIMATION */}
+          {/* 3-AGENT NEURAL WIRE PIPELINE & LIQUID SHIMMER */}
           {isBuilding ? (
-            <section className="pipeline-stage-wrap" aria-live="polite" aria-label="Building plan">
-              <div className="pipeline-rail">
-                <div className="pipeline-beam" aria-hidden="true" />
-                <div className="pipeline-title-row">
-                  <div className="pipeline-heading">
-                    <NorthstarLogo size="sm" active />
-                    Northstar is assembling your creator plan…
-                  </div>
-                  <span className="muted">Real YouNiverse data · zero invented numbers</span>
-                </div>
-                <div className="pipeline-steps">
-                  {PIPELINE_STAGES.map((stage, idx) => {
-                    const state =
-                      idx < pipelineStep ? "done" : idx === pipelineStep ? "active" : "";
-                    return (
-                      <div key={stage.title} className={`pipeline-step ${state}`}>
-                        <span className="step-orb">
-                          {idx < pipelineStep ? "✓" : idx + 1}
-                        </span>
-                        <div>
-                          <div className="step-name">{stage.title}</div>
-                          <div className="step-sub">{stage.sub}</div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="shimmer-hero" aria-hidden="true" />
-
-              <div className="shimmer-grid" aria-hidden="true">
-                {[0, 1, 2, 3].map((idx) => (
-                  <div
-                    key={idx}
-                    className="shimmer-card"
-                    style={{ animationDelay: `${idx * 180}ms` }}
-                  >
-                    <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                      <div className="shimmer-circle" />
-                      <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
-                        <div className="shimmer-bar" style={{ height: 14, width: "58%" }} />
-                        <div className="shimmer-bar" style={{ height: 10, width: "42%" }} />
-                      </div>
-                    </div>
-                    <div className="shimmer-bar" style={{ height: 68, width: "100%" }} />
-                    <div className="shimmer-bar" style={{ height: 14, width: "68%" }} />
-                    <div className="shimmer-bar" style={{ height: 8, width: "100%" }} />
-                    <div className="shimmer-bar" style={{ height: 11, width: "86%" }} />
-                    <div className="shimmer-bar" style={{ height: 11, width: "74%" }} />
-                    <div
-                      className="shimmer-bar"
-                      style={{ height: 32, width: "100%", marginTop: "auto" }}
-                    />
-                  </div>
-                ))}
-              </div>
-            </section>
+            <AgentPipeline step={pipelineStep} />
           ) : !data ? (
             <section className="welcome-wrap" aria-label="Start a campaign">
               <div style={{ marginBottom: 14 }}>
@@ -961,6 +942,13 @@ export default function HomePage() {
                         <span className="hero-chip hero-chip-ok">
                           ✓ Clean-first ({data.pool_flagged_count ?? 0} flagged held out)
                         </span>
+                        <button
+                          type="button"
+                          className="hero-chip"
+                          onClick={() => void replayPipeline()}
+                        >
+                          ✦ Replay 3-agent pipeline
+                        </button>
                         {data.price_of_caution?.is_nonzero && (
                           <button
                             type="button"
@@ -1033,142 +1021,112 @@ export default function HomePage() {
                     )}
                   </div>
 
-                  {/* 3. CENTER 4-COLUMN ANIMATED CREATOR CARDS */}
-                  <section className="cards-row" aria-label="Recommended creator cards">
-                    {visibleItems.map((item, idx) => {
-                      const digits = item.creator_code.replace(/\D/g, "");
-                      const mult = item.posts >= 2 ? 1.8 : 1.0;
-                      const low = item.p10_views * mult;
-                      const high = item.p90_views * mult;
-                      const leftPct = Math.max(0, Math.min(95, (low / sharedScaleMax) * 100));
-                      const widthPct = Math.max(
-                        6,
-                        Math.min(100 - leftPct, ((high - low) / sharedScaleMax) * 100),
-                      );
-                      const dotVal = item.usual_views ?? item.recent_median_views;
-                      const dotPct = Math.max(
-                        3,
-                        Math.min(97, (dotVal / sharedScaleMax) * 100),
-                      );
-                      const mom = item.momentum;
-                      const momCls =
-                        mom === null || mom === undefined
-                          ? "mom-flat"
-                          : mom >= 1.1
-                            ? "mom-up"
-                            : mom < 0.85
-                              ? "mom-down"
-                              : "mom-flat";
-                      const bullets = buildCardBullets(item);
-                      const isReceiptOpen = Boolean(expandedReceipts[item.creator_code]);
+                  {/* 3A. DESKTOP 4-COLUMN OBSIDIAN COLLECTOR CARDS (hover to shine!) */}
+                  <section className="collector-grid" aria-label="Recommended creator cards">
+                    {visibleItems.map((item, idx) => (
+                      <CreatorCard
+                        key={item.creator_code}
+                        item={item}
+                        rank={idx + 1}
+                        sharedScaleMax={sharedScaleMax}
+                        isReceiptOpen={Boolean(expandedReceipts[item.creator_code])}
+                        onToggleReceipt={() =>
+                          setExpandedReceipts((prev) => ({
+                            ...prev,
+                            [item.creator_code]: !prev[item.creator_code],
+                          }))
+                        }
+                        onOpenLedger={openLedgerKey}
+                        animationDelayMs={Math.min(idx, 8) * 75}
+                      />
+                    ))}
+                  </section>
 
-                      return (
-                        <article
-                          key={item.creator_code}
-                          className="creator-card"
-                          style={{ animationDelay: `${Math.min(idx, 8) * 60}ms` }}
-                        >
-                          <div className="card-head">
-                            <div className="card-id">
-                              <span
-                                className="avatar-tile"
-                                style={{ background: avatarBg(item.creator_code) }}
-                              >
-                                {digits}
-                              </span>
-                              <div style={{ minWidth: 0 }}>
-                                <div className="creator-code">{item.creator_code}</div>
-                                <div className="creator-sub">
-                                  {item.tier} · {item.topic}
-                                </div>
-                              </div>
-                            </div>
-                            {item.is_rising_standout && (
-                              <span className="rising-pill">↗ Rising</span>
-                            )}
-                          </div>
-
-                          <div className="card-hero-stat">
-                            <div>
-                              <div className="card-big-num">{formatCompact(dotVal)}</div>
-                              <div className="card-big-lbl">typical views / post</div>
-                            </div>
-                            <span className={`mom-pill ${momCls}`}>
-                              {mom !== null && mom !== undefined ? `${mom.toFixed(2)}×` : "—"}
-                            </span>
-                          </div>
-
-                          <div className="card-fee-row">
-                            <span className="card-fee-val">{formatInr(item.spend_inr)}</span>
-                            <span className="card-fee-posts">
-                              {item.posts} post{item.posts === 1 ? "" : "s"} · SIMULATED
-                            </span>
-                          </div>
-
-                          <div>
-                            <div className="card-range-head">
-                              <span>Likely, 8 in 10</span>
-                              <strong>
-                                {formatCompact(low)} – {formatCompact(high)}
-                              </strong>
-                            </div>
-                            <div className="card-range-track">
-                              <div
-                                className="card-range-fill"
-                                style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                              />
-                              <div
-                                className="card-range-dot"
-                                style={{ left: `${dotPct}%` }}
-                                title={`Typical post: ${formatCompact(dotVal)} views`}
-                              />
-                            </div>
-                          </div>
-
-                          <ul className="card-bullets">
-                            {bullets.map((b) => (
-                              <li key={b}>{b}</li>
-                            ))}
-                          </ul>
-
-                          <div className="card-status">
-                            ✓ Clean pick ·{" "}
-                            {item.format && item.format !== "Mixed format"
-                              ? item.format
-                              : item.confidence_label || "Verified"}
-                          </div>
-
-                          <button
-                            type="button"
-                            className="details-link"
-                            onClick={() =>
-                              setExpandedReceipts((prev) => ({
-                                ...prev,
-                                [item.creator_code]: !isReceiptOpen,
-                              }))
+                  {/* 3B. MOBILE STACKED SWIPE DECK (touch/pointer drag!) */}
+                  <section className="mobile-swipe-deck" aria-label="Swipe through creators">
+                    <div
+                      className="swipe-stack-area"
+                      onPointerDown={handleSwipeStart}
+                      onPointerMove={handleSwipeMove}
+                      onPointerUp={handleSwipeEnd}
+                      onPointerCancel={handleSwipeEnd}
+                    >
+                      {[2, 1, 0].map((offset) => {
+                        if (allItems.length === 0) return null;
+                        if (offset >= allItems.length) return null;
+                        const itemIdx = (swipeIdx + offset) % allItems.length;
+                        const item = allItems[itemIdx];
+                        const isTop = offset === 0;
+                        return (
+                          <div
+                            key={`${item.creator_code}-${itemIdx}`}
+                            className={`swipe-layer ${
+                              isTop
+                                ? "swipe-layer-top"
+                                : offset === 1
+                                  ? "swipe-layer-1"
+                                  : "swipe-layer-2"
+                            }`}
+                            style={
+                              isTop && dragX !== 0
+                                ? {
+                                    transform: `translateX(${dragX}px) rotate(${(dragX * 0.045).toFixed(2)}deg)`,
+                                    transition: "none",
+                                  }
+                                : undefined
                             }
                           >
-                            {isReceiptOpen ? "Hide source & story ▴" : "Source & story ▾"}
-                          </button>
+                            <CreatorCard
+                              item={item}
+                              rank={itemIdx + 1}
+                              sharedScaleMax={sharedScaleMax}
+                              isReceiptOpen={Boolean(expandedReceipts[item.creator_code])}
+                              onToggleReceipt={() =>
+                                setExpandedReceipts((prev) => ({
+                                  ...prev,
+                                  [item.creator_code]: !prev[item.creator_code],
+                                }))
+                              }
+                              onOpenLedger={openLedgerKey}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
 
-                          {isReceiptOpen && (
-                            <div className="expanded-receipt">
-                              <div>{item.reasoning_story}</div>
-                              <div className="receipt-chips">
-                                <Badge
-                                  kind={item.views_label}
-                                  onClick={() => openLedgerKey("expected_views")}
-                                />
-                                <Badge
-                                  kind={item.price_label}
-                                  onClick={() => openLedgerKey("total_spend")}
-                                />
-                              </div>
-                            </div>
-                          )}
-                        </article>
-                      );
-                    })}
+                    {allItems.length > 1 && (
+                      <div className="swipe-controls">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() =>
+                            setSwipeIdx((prev) => (prev - 1 + allItems.length) % allItems.length)
+                          }
+                          aria-label="Previous creator"
+                        >
+                          ←
+                        </button>
+                        <div className="swipe-dots" role="tablist" aria-label="Creator position">
+                          {allItems.slice(0, 8).map((c, idx) => (
+                            <button
+                              key={c.creator_code}
+                              type="button"
+                              className={`swipe-dot ${swipeIdx % allItems.length === idx ? "active" : ""}`}
+                              onClick={() => setSwipeIdx(idx)}
+                              aria-label={`View creator ${idx + 1}`}
+                            />
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => setSwipeIdx((prev) => (prev + 1) % allItems.length)}
+                          aria-label="Next creator"
+                        >
+                          →
+                        </button>
+                      </div>
+                    )}
                   </section>
 
                   {/* STACKED CARD DECK TOGGLE WHEN >4 CREATORS */}
