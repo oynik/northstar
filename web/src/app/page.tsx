@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { NorthstarLogo } from "@/components/NorthstarLogo";
 import type {
   ApprovalRecord,
   CampaignBrief,
@@ -124,7 +125,7 @@ function storageKeyFor(modelVersion: string): string {
 }
 
 const PIPELINE_STAGES = [
-  { title: "Understanding brief", sub: "Gemini instruction router" },
+  { title: "Understanding brief", sub: "Brief intent parser" },
   { title: "Auditing creators", sub: "Clean-first safety filter" },
   { title: "Forecasting reach", sub: "LightGBM P10–P90 ranges" },
   { title: "Optimising budget", sub: "PuLP integer solver" },
@@ -169,7 +170,6 @@ export default function HomePage() {
   const [loading, setLoading] = useState(false);
   const [modalLoading, setModalLoading] = useState(false);
   const [slowNotice, setSlowNotice] = useState(false);
-  const [llmActive, setLlmActive] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
@@ -222,15 +222,6 @@ export default function HomePage() {
       // Ignore storage quota errors gracefully.
     }
   }, [hydrated, scenarios, activeScenarioId, messages, goalInput, approval]);
-
-  useEffect(() => {
-    fetch(`${API_BASE}/health`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((h) => {
-        if (h && typeof h.demo_offline === "boolean") setLlmActive(!h.demo_offline);
-      })
-      .catch(() => null);
-  }, []);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -640,20 +631,10 @@ export default function HomePage() {
       <header className="topbar">
         <div className="container topbar-inner">
           <button type="button" className="brand-mark" onClick={resetToWelcome} aria-label="Northstar home">
-            <img
-              src="/northstar-logo.png"
-              alt="Northstar"
-              className="brand-logo"
-            />
+            <NorthstarLogo size="sm" showWordmark active={loading || isBuilding} />
           </button>
 
           <div className="topbar-right">
-            {llmActive !== null && (
-              <span className="mode-pill">
-                <span className="mode-dot" aria-hidden="true" />
-                {llmActive ? "Gemini router live" : "Offline mode"}
-              </span>
-            )}
             {data && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={resetToWelcome}>
                 + New brief
@@ -694,7 +675,7 @@ export default function HomePage() {
                 <div className="pipeline-beam" aria-hidden="true" />
                 <div className="pipeline-title-row">
                   <div className="pipeline-heading">
-                    <span className="pipeline-spark" aria-hidden="true" />
+                    <NorthstarLogo size="sm" active />
                     Northstar is assembling your creator plan…
                   </div>
                   <span className="muted">Real YouNiverse data · zero invented numbers</span>
@@ -749,6 +730,9 @@ export default function HomePage() {
             </section>
           ) : !data ? (
             <section className="welcome-wrap" aria-label="Start a campaign">
+              <div style={{ marginBottom: 14 }}>
+                <NorthstarLogo size="lg" active={loading} />
+              </div>
               <div className="welcome-badge">✦ Brand-first creator campaign co-pilot</div>
               <h1 className="welcome-title">One sentence in. Your best creator plan out.</h1>
               <p className="welcome-sub">
@@ -779,13 +763,21 @@ export default function HomePage() {
               ) : (
                 <div className="preplan-chat-card" role="region" aria-label="Planning conversation">
                   <div className="preplan-thread" aria-live="polite">
-                    {prePlanTurns.map((turn) => (
+                    {prePlanTurns.map((turn, idx) => (
                       <div
                         key={turn.id}
                         className={`preplan-bubble ${
                           turn.role === "user" ? "preplan-bubble-user" : "preplan-bubble-ai"
                         }`}
                       >
+                        {turn.role === "assistant" && (
+                          <span className="ai-avatar-badge">
+                            <NorthstarLogo
+                              size="xs"
+                              active={loading || idx === prePlanTurns.length - 1}
+                            />
+                          </span>
+                        )}
                         {turn.role === "assistant" && <strong>Northstar: </strong>}
                         {turn.text}
                       </div>
@@ -1275,7 +1267,10 @@ export default function HomePage() {
           {drawerOpen && messages.length > 0 && (
             <div className="chat-drawer" role="region" aria-label="Conversation reply">
               <div className="chat-drawer-head">
-                <span>Northstar assistant · answers from data &amp; ledger</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <NorthstarLogo size="xs" active={loading} />
+                  Northstar assistant · answers from data &amp; ledger
+                </span>
                 <button
                   type="button"
                   className="details-link"
