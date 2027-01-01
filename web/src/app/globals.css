@@ -848,6 +848,199 @@ body {
   }
 }
 
+/* ============ MINIMAL ARCHITECTURAL 3-AGENT CONDUIT ============ */
+@keyframes conduitDraw {
+  from {
+    stroke-dashoffset: 100;
+    opacity: 0;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 0.78;
+  }
+}
+
+.conduit-shell {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.conduit-agents {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  padding: 0 3%;
+}
+
+.conduit-pill {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 999px;
+  padding: 7px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  transition: border-color 0.35s ease, box-shadow 0.35s ease, background 0.35s ease;
+}
+
+.conduit-pill.is-active {
+  border-color: rgba(79, 70, 229, 0.35);
+  background: #ffffff;
+  box-shadow: 0 4px 14px rgba(79, 70, 229, 0.08);
+}
+
+.conduit-pill.is-done {
+  border-color: rgba(15, 23, 42, 0.11);
+}
+
+.conduit-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  transition: background 0.35s ease, transform 0.35s ease;
+  flex-shrink: 0;
+}
+
+.conduit-pill.is-active .conduit-dot {
+  background: #4f46e5;
+  transform: scale(1.25);
+}
+
+.conduit-pill.is-done .conduit-dot {
+  background: #059669;
+}
+
+.conduit-name {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: -0.01em;
+}
+
+.conduit-sub {
+  font-size: 0.7rem;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conduit-svg {
+  width: 100%;
+  height: 54px;
+  display: block;
+}
+
+.conduit-trace-idle {
+  opacity: 0;
+}
+
+.conduit-trace-top {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: conduitDraw 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.conduit-trace-port {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: conduitDraw 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.conduit-trace-settled {
+  opacity: 0.24;
+  transition: opacity 0.5s ease;
+}
+
+.conduit-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.71rem;
+  color: #64748b;
+  padding: 2px 2px 4px;
+}
+
+.conduit-replay-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: #4f46e5;
+  cursor: pointer;
+}
+
+.conduit-replay-btn:hover {
+  text-decoration: underline;
+}
+
+/* Synchronized card slot cross-fade (zero layout jump!) */
+.card-slot-shell {
+  position: relative;
+  min-height: 360px;
+}
+
+.card-slot-skeleton {
+  position: absolute;
+  inset: 0;
+  border-radius: 24px;
+  padding: 20px;
+  background: linear-gradient(120deg, #10152a 0%, #171f3b 42%, #1f2a52 50%, #141a32 58%, #10152a 100%);
+  background-size: 260% 100%;
+  animation: liquidShimmer 2.1s ease-in-out infinite;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: opacity 0.42s ease, transform 0.42s ease;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.card-slot-skeleton.is-hidden {
+  opacity: 0;
+  transform: scale(0.985);
+}
+
+.card-slot-real {
+  transition:
+    opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.card-slot-real.is-masked {
+  opacity: 0;
+  filter: blur(8px);
+  transform: translateY(10px) scale(0.98);
+  pointer-events: none;
+}
+
+.card-slot-real.is-shown {
+  opacity: 1;
+  filter: blur(0);
+  transform: translateY(0) scale(1);
+}
+
+@media (max-width: 760px) {
+  .conduit-agents {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding: 0;
+  }
+
+  .conduit-svg {
+    display: none;
+  }
+}
+
 /* ============ NEURAL 3-AGENT PIPELINE ============ */
 @keyframes nerveDraw {
   from {
@@ -1134,7 +1327,7 @@ body {
 
 /* ============ SPOTIFY-WRAPPED INSPIRED COLLECTOR CARDS ============ */
 .collector-grid {
-  margin-top: 14px;
+  margin-top: 2px;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 18px;

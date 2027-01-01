@@ -155,6 +155,7 @@ export default function HomePage() {
   const [prePlanTurns, setPrePlanTurns] = useState<PrePlanTurn[]>([]);
   const [isBuilding, setIsBuilding] = useState(false);
   const [pipelineStep, setPipelineStep] = useState(0);
+  const [revealedCount, setRevealedCount] = useState(4);
   const [scenarios, setScenarios] = useState<ScenarioSnapshot[]>([]);
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
@@ -331,10 +332,11 @@ export default function HomePage() {
     const startedAt = Date.now();
     if (looksReady) {
       setIsBuilding(true);
-      setPipelineStep(0);
+      setPipelineStep(1);
+      setRevealedCount(0);
       stepTimer = window.setInterval(() => {
-        setPipelineStep((prev) => (prev < 3 ? prev + 1 : 3));
-      }, 650);
+        setPipelineStep((prev) => (prev < 2 ? prev + 1 : 2));
+      }, 480);
     }
 
     try {
@@ -371,20 +373,7 @@ export default function HomePage() {
         return;
       }
 
-      // Let the 3-agent neural wire choreography glide gracefully before cards reveal.
-      if (looksReady) {
-        const elapsed = Date.now() - startedAt;
-        if (elapsed < 2600) {
-          await new Promise((resolve) => window.setTimeout(resolve, 2600 - elapsed));
-        }
-        setPipelineStep(3);
-      } else {
-        setIsBuilding(true);
-        setPipelineStep(2);
-        await new Promise((resolve) => window.setTimeout(resolve, 1100));
-        setPipelineStep(3);
-      }
-
+      if (stepTimer) window.clearInterval(stepTimer);
       setApproval(null);
       setMessages([]);
       setDrawerOpen(false);
@@ -393,8 +382,21 @@ export default function HomePage() {
       setFastForward(null);
       setStandout(null);
       setPrePlanTurns([]);
+      setIsBuilding(true);
+      setPipelineStep(2);
+      setRevealedCount(0);
       pushScenario(next, true);
       setGoalInput(payloadSentence);
+
+      // Synchronized in-place reveal: each hairline trace lands as its card unblurs below.
+      await new Promise((resolve) => window.setTimeout(resolve, 260));
+      setPipelineStep(3);
+      for (let i = 1; i <= 4; i++) {
+        await new Promise((resolve) => window.setTimeout(resolve, 165));
+        setRevealedCount(i);
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 320));
+      setIsBuilding(false);
     } catch (err) {
       const raw = err instanceof Error ? err.message : "Could not reach the Northstar API";
       setError(
@@ -635,12 +637,17 @@ export default function HomePage() {
 
   async function replayPipeline() {
     setIsBuilding(true);
-    setPipelineStep(0);
-    for (let s = 1; s <= 3; s++) {
-      await new Promise((resolve) => window.setTimeout(resolve, 680));
-      setPipelineStep(s);
+    setPipelineStep(1);
+    setRevealedCount(0);
+    await new Promise((resolve) => window.setTimeout(resolve, 520));
+    setPipelineStep(2);
+    await new Promise((resolve) => window.setTimeout(resolve, 360));
+    setPipelineStep(3);
+    for (let i = 1; i <= 4; i++) {
+      await new Promise((resolve) => window.setTimeout(resolve, 165));
+      setRevealedCount(i);
     }
-    await new Promise((resolve) => window.setTimeout(resolve, 550));
+    await new Promise((resolve) => window.setTimeout(resolve, 300));
     setIsBuilding(false);
   }
 
@@ -706,9 +713,19 @@ export default function HomePage() {
             </div>
           )}
 
-          {/* 3-AGENT NEURAL WIRE PIPELINE & LIQUID SHIMMER */}
-          {isBuilding ? (
-            <AgentPipeline step={pipelineStep} />
+          {/* INITIAL LOAD: minimal conduit + 4 aligned card skeletons (no heavy flash!) */}
+          {!data && isBuilding ? (
+            <div className="soothe-reveal">
+              <div className="shimmer-hero" style={{ height: 128, borderRadius: 22 }} aria-hidden="true" />
+              <AgentPipeline running phase={pipelineStep} revealedCount={0} />
+              <div className="collector-grid" aria-hidden="true">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="card-slot-shell">
+                    <div className="card-slot-skeleton" />
+                  </div>
+                ))}
+              </div>
+            </div>
           ) : !data ? (
             <section className="welcome-wrap" aria-label="Start a campaign">
               <div style={{ marginBottom: 14 }}>
@@ -942,13 +959,6 @@ export default function HomePage() {
                         <span className="hero-chip hero-chip-ok">
                           ✓ Clean-first ({data.pool_flagged_count ?? 0} flagged held out)
                         </span>
-                        <button
-                          type="button"
-                          className="hero-chip"
-                          onClick={() => void replayPipeline()}
-                        >
-                          ✦ Replay 3-agent pipeline
-                        </button>
                         {data.price_of_caution?.is_nonzero && (
                           <button
                             type="button"
@@ -1021,25 +1031,46 @@ export default function HomePage() {
                     )}
                   </div>
 
-                  {/* 3A. DESKTOP 4-COLUMN OBSIDIAN COLLECTOR CARDS (hover to shine!) */}
+                  {/* 2B. MINIMAL HAIRLINE 3-AGENT CONDUIT (permanently aligned to the 4 cards below!) */}
+                  <AgentPipeline
+                    running={isBuilding}
+                    phase={isBuilding ? pipelineStep : 3}
+                    revealedCount={isBuilding ? revealedCount : 4}
+                    heldOutCount={data.pool_flagged_count ?? 0}
+                    onReplay={() => void replayPipeline()}
+                  />
+
+                  {/* 3A. DESKTOP 4-COLUMN OBSIDIAN COLLECTOR CARDS (in-place synced cross-fade!) */}
                   <section className="collector-grid" aria-label="Recommended creator cards">
-                    {visibleItems.map((item, idx) => (
-                      <CreatorCard
-                        key={item.creator_code}
-                        item={item}
-                        rank={idx + 1}
-                        sharedScaleMax={sharedScaleMax}
-                        isReceiptOpen={Boolean(expandedReceipts[item.creator_code])}
-                        onToggleReceipt={() =>
-                          setExpandedReceipts((prev) => ({
-                            ...prev,
-                            [item.creator_code]: !prev[item.creator_code],
-                          }))
-                        }
-                        onOpenLedger={openLedgerKey}
-                        animationDelayMs={Math.min(idx, 8) * 75}
-                      />
-                    ))}
+                    {visibleItems.map((item, idx) => {
+                      const shown = !isBuilding || idx >= 4 || revealedCount > idx;
+                      return (
+                        <div key={item.creator_code} className="card-slot-shell">
+                          {idx < 4 && (
+                            <div
+                              className={`card-slot-skeleton ${shown ? "is-hidden" : ""}`}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <div className={`card-slot-real ${shown ? "is-shown" : "is-masked"}`}>
+                            <CreatorCard
+                              item={item}
+                              rank={idx + 1}
+                              sharedScaleMax={sharedScaleMax}
+                              isReceiptOpen={Boolean(expandedReceipts[item.creator_code])}
+                              onToggleReceipt={() =>
+                                setExpandedReceipts((prev) => ({
+                                  ...prev,
+                                  [item.creator_code]: !prev[item.creator_code],
+                                }))
+                              }
+                              onOpenLedger={openLedgerKey}
+                              animationDelayMs={0}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
                   </section>
 
                   {/* 3B. MOBILE STACKED SWIPE DECK (touch/pointer drag!) */}
